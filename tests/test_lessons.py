@@ -24,11 +24,16 @@ IDS = [f"{L.id}-{k + 1}" for L, k in STEPS]
 # ------------------------------------------------------------------------------------------------ catalogue
 
 def test_catalogue_size_and_courses():
-    assert len(LESSONS) >= 8
+    assert len(LESSONS) >= 13
     assert all(len(L.steps) >= 4 for L in LESSONS)
     assert len({L.id for L in LESSONS}) == len(LESSONS)
     courses = {L.course for L in LESSONS}
-    assert courses == {"SBEG 361", "SBEG 461"}
+    assert courses == {"SBEG 361", "SBEG 461", "SBEG 463"}
+    for L in LESSONS:                           # ids follow the course and week: "463-w09-..."
+        assert L.id.startswith(f"{L.course[-3:]}-w{L.week:02d}-"), L.id
+    assert [L.id for L in LESSONS if L.course == "SBEG 463"] == [
+        "463-w03-force-control", "463-w06-form-closure", "463-w07-force-closure", "463-w09-wheeled-kinematics",
+        "463-w11-odometry"]
     for L in LESSONS:
         assert 1 <= L.week <= 14 and L.minutes > 0 and L.title and L.section.startswith("MR ")
 
@@ -210,6 +215,105 @@ def test_time_scaling_closed_forms():
     assert T_min == pytest.approx(1.875 * d / vmax, rel=1e-6)
 
 
+def _rod_2r():
+    """Planar 2R arm of robots.planar_2r: rods 0.6 m / 2 kg and 0.4 m / 1 kg, radius 0.025 m, gravity -y."""
+    L1, L2, m1, m2, r, g = 0.6, 0.4, 2.0, 1.0, 0.025, 9.81
+    return L1, L2, m1, m2, (m1 * (3 * r**2 + L1**2) / 12, m2 * (3 * r**2 + L2**2) / 12), g
+
+
+def test_force_control_lesson_closed_form():
+    """Sensorless force control tau = g + J^T F_d and the hybrid projection P, from the closed-form 2R model."""
+    L = LS.get_lesson("463-w03-force-control")
+    (t1, t2), Fd = L.data["theta"], L.data["Fd"]
+    L1, L2, m1, m2, (I1, I2), g = _rod_2r()
+    l2 = L2 / 2
+    s1, s12, c1, c12 = math.sin(t1), math.sin(t1 + t2), math.cos(t1), math.cos(t1 + t2)
+    J = np.array([[-L1 * s1 - L2 * s12, -L2 * s12], [L1 * c1 + L2 * c12, L2 * c12]])
+    grav = np.array([(m1 * L1 / 2 + m2 * L1) * g * c1 + m2 * l2 * g * c12, m2 * l2 * g * c12])
+    tau = grav + J.T @ Fd
+    F_bad = Fd - np.linalg.solve(J.T, 0.1 * grav)              # F_tip = F_d - J^-T (g - 0.9 g)
+    M11 = I1 + m1 * (L1 / 2) ** 2 + I2 + m2 * (L1**2 + l2**2 + 2 * L1 * l2 * math.cos(t2))
+    M12 = I2 + m2 * (l2**2 + L1 * l2 * math.cos(t2))
+    M22 = I2 + m2 * l2**2
+    Li = J @ np.linalg.inv(np.array([[M11, M12], [M12, M22]])) @ J.T     # Lambda^-1
+    refs = [s.check.reference for s in L.steps]
+    assert refs[:4] == pytest.approx([(J.T @ Fd)[0], tau[0], tau[1], F_bad[1]], abs=1e-9)
+    assert refs[3] < 0                                          # the arm still presses on the table
+    assert refs[4] == pytest.approx(-Li[1, 0] / Li[1, 1], rel=1e-9)
+    # P of MR Sec. 11.6 is a projection that leaves the constrained direction no motion wrench
+    from mrstudio.task_control import projection
+    P = projection(np.array([[0.0, 1.0]]), np.linalg.inv(Li))
+    assert np.allclose(P @ P, P) and np.allclose(P[:, 1], 0.0) and P[0, 0] == pytest.approx(1.0)
+
+
+def test_form_closure_lesson_closed_form():
+    L = LS.get_lesson("463-w06-form-closure")
+    d = L.data
+    y1, y2, x3, x4, c = d["y1"], d["y2"], d["x3"], d["x4"], d["c"]
+    mz1, mz4, FV, kmax, x_lost = (s.check.reference for s in L.steps)
+    assert mz1 == pytest.approx(-y1) and mz4 == pytest.approx(-x4)
+    assert FV == pytest.approx(x3 - c[0], abs=1e-12)            # F_3 = (x3, 0, 1), V = (1, c_y, -c_x)
+    # null space of F: k1 = k2 = s, k3 = k4 = t with s (y2 - y1) + t (x3 - x4) = 0; the LP sets min(s, t) = 1
+    ratio = (x3 - x4) / (y1 - y2)
+    assert kmax == pytest.approx(max(ratio, 1 / ratio), rel=1e-6)
+    assert x_lost == pytest.approx(x3, abs=1e-6)                # finger 4 straight above finger 3
+    from mrstudio import grasping as gr
+    contacts = [gr.Contact((-d["a"], y1), (1, 0)), gr.Contact((d["a"], y2), (-1, 0)),
+                gr.Contact((x3, -d["b"]), (0, 1)), gr.Contact((x4, d["b"]), (0, -1))]
+    assert gr.nonzero_twist(contacts) is None                   # dual test: no feasible twist -> form closure
+    label = gr.contact_label(contacts[2], gr.twist_from_cor(c, 1.0))
+    assert label == (gr.BREAK if FV > 0 else gr.PENETRATE)
+
+
+def test_force_closure_lesson_closed_form():
+    L = LS.get_lesson("463-w07-force-closure")
+    d = L.data
+    a, y1, y2, mu, m, N = d["a"], d["y1"], d["y2"], d["mu"], d["m"], d["N"]
+    half, mz, mu_min, n_min, acc = (s.check.reference for s in L.steps)
+    assert half == pytest.approx(math.degrees(math.atan(mu)))
+    assert mz == pytest.approx((-a * mu - y1) / math.sqrt(1 + mu**2), abs=1e-12)
+    assert mu_min == pytest.approx(abs(y2 - y1) / (2 * a), abs=2e-6)     # joining line inside both cones
+    assert n_min == pytest.approx(m * 9.81 / (2 * mu), rel=1e-7)         # 2 mu N = m g
+    # the largest acceleration, by the LP: the cheapest contact forces that lift m (g + a) need exactly 2 N
+    from mrstudio import grasping as gr
+    level = [gr.Contact((-a, 0.0), (1, 0), mu), gr.Contact((a, 0.0), (-1, 0), mu)]
+    k = gr.balance(gr.wrench_matrix(level), np.array([0.0, 0.0, m * (9.81 + acc)]))
+    assert np.sum(k) / math.sqrt(1 + mu**2) == pytest.approx(2 * N, rel=1e-7)
+    assert 0 < acc < 2 * 9.81
+
+
+def test_wheeled_lesson_closed_form():
+    L = LS.get_lesson("463-w09-wheeled-kinematics")
+    d = L.data
+    Vb, phi, qdot, v, w = d["Vb"], d["phi"], d["qdot"], d["v"], d["omega"]
+    from mrstudio import mobile as mb
+    u1, u2, u_omni, uR, psi = (s.check.reference for s in L.steps)
+    H0 = mb.H0_mecanum_book(0.0475, 0.235, 0.15)                     # MR's printed matrix for the mecanum robot
+    assert [u1, u2] == pytest.approx(list((H0 @ Vb)[:2]), abs=1e-12)
+    r, dd = 0.05, 0.2
+    assert u_omni == pytest.approx((-dd * qdot[0] + math.cos(phi) * qdot[1] + math.sin(phi) * qdot[2]) / r)
+    w1 = mb.three_omni_wheels(r, dd)[0]
+    assert u_omni == pytest.approx(float(mb.h_row_product(w1, phi) @ qdot), abs=1e-12)    # product of 4 maps
+    assert uR == pytest.approx((v + w * 0.15) / 0.05, abs=1e-12)
+    # steering angle: the car's canonical model turns at omega = v tan(psi) / ell
+    assert v * math.tan(math.radians(psi)) / 0.30 == pytest.approx(w, rel=1e-12)
+
+
+def test_odometry_lesson_closed_form():
+    L = LS.get_lesson("463-w11-odometry")
+    d = L.data
+    (tL, tR), q0, r, dd = d["dtheta"], d["q0"], d["r"], d["d"]
+    from mrstudio import mobile as mb
+    dphi, vbx, dyb, x1, drift = (s.check.reference for s in L.steps)
+    Vb = mb.F_diff_drive_book(r, dd) @ np.array([tL, tR])
+    assert [dphi, vbx] == pytest.approx([r * (tR - tL) / (2 * dd), r * (tL + tR) / 2], abs=1e-12)
+    assert [dphi, vbx] == pytest.approx(list(Vb[:2]), abs=1e-12)
+    assert dyb == pytest.approx(vbx * (1 - math.cos(dphi)) / dphi, abs=1e-12)
+    # exact integration with the matrix exponential of the planar twist (modern_robotics.MatrixExp6)
+    assert x1 == pytest.approx(q0[1] + mb.delta_q_expm(Vb, q0[0])[1], abs=1e-12)
+    assert drift == pytest.approx(math.degrees(-d["eps"] * d["D"] / (2 * dd)), rel=1e-9)
+
+
 # ------------------------------------------------------------------------------------------------ panel
 
 class FakeHost:
@@ -300,3 +404,15 @@ def test_panel_shows_expected_value_after_three_tries(panel):
         p.answer.setText(repr(s.check.reference * 2 + 1))
         p.check()
     assert "Expected value" in p.feedback.text()
+
+
+def test_panel_lesson_without_robot_keeps_the_robot(panel):
+    """SBEG 463 lessons on the Grasping and Mobile tabs name no serial robot: "Go to tab" sends robot ""."""
+    p, _, _ = panel
+    for lid, tab in (("463-w06-form-closure", "GraspingTab"), ("463-w11-odometry", "MobileTab")):
+        p.select_lesson(lid)
+        got = []
+        p.request_tab.connect(lambda t, rob: got.append((t, rob)))
+        p.goto_btn.click()
+        assert got[-1] == (tab, "")
+        p.request_tab.disconnect()
