@@ -15,7 +15,7 @@ component remains under its own licence; the full licence texts ship inside the 
 | EigenPy | 3.13.0 | BSD-2-Clause | https://github.com/stack-of-tasks/eigenpy |
 | Boost (cmeel-boost) and other cmeel wheels (assimp, urdfdom, octomap, qhull, tinyxml2, zlib, console_bridge) | see wheels | cmeel-boost: BSL-1.0; others under their own permissive licences, stated in each wheel's `dist-info` | https://github.com/cmake-wheel |
 | Robotics Toolbox for Python | 1.5.0 | MIT | https://github.com/petercorke/robotics-toolbox-python |
-| Spatial Maths for Python | 1.1.18 | MIT | https://github.com/bdaiinstitute/spatialmath-python |
+| Spatial Maths for Python | 1.1.19 | MIT | https://github.com/bdaiinstitute/spatialmath-python |
 | rtb-data (example URDFs and meshes, subset) | see wheel | as stated in the wheel | https://github.com/petercorke/rtb-data |
 | modern_robotics (Lynch & Park) | 1.1.1 | MIT | https://github.com/NxRLab/ModernRobotics |
 | toppra | 0.6.3 | MIT | https://github.com/hungpham2511/toppra |
@@ -25,8 +25,8 @@ component remains under its own licence; the full licence texts ship inside the 
 | Matplotlib | 3.11.2 | Matplotlib licence (PSF-based; classifier: Python Software Foundation License) | https://matplotlib.org |
 | pyqtgraph | 0.14.0 | MIT | https://www.pyqtgraph.org |
 | PyOpenGL | 3.1.10 | BSD (classifier: BSD License) | https://mcfletch.github.io/pyopengl/ |
-| imageio | 2.38.1 | BSD-2-Clause | https://github.com/imageio/imageio |
-| imageio-ffmpeg | 0.7.0 | BSD-2-Clause (the wrapper; see FFmpeg below) | https://github.com/imageio/imageio-ffmpeg |
+| imageio | 2.38.2 | BSD-2-Clause | https://github.com/imageio/imageio |
+| imageio-ffmpeg | 0.8.2 | BSD-2-Clause (the wrapper; see FFmpeg below) | https://github.com/imageio/imageio-ffmpeg |
 | FFmpeg executable (shipped inside imageio-ffmpeg) | 7.1 | see below | https://ffmpeg.org |
 | Pillow | 12.3.0 | MIT-CMU (HPND) | https://python-pillow.github.io |
 | pyserial | 3.5 | BSD | https://github.com/pyserial/pyserial |
