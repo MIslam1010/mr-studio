@@ -101,15 +101,18 @@ def test_data_covers_what_the_app_loads():
     dests = {os.path.join(d, os.path.basename(s)) for s, d in cfg.all_package_data()}
     rel = os.path.relpath(U.IIWA7_URDF, str(ROOT))
     assert rel in dests
-    rtb_root = cfg.package_dir("rtbdata")
+    # realpath on both sides: the .venv may be a symlink (e.g. to a shared venv), and
+    # roboticstoolbox reports resolved mesh paths while find_spec keeps the link path.
+    rtb_root = os.path.realpath(cfg.package_dir("rtbdata"))
     for label, path in U.example_urdfs().items():
+        path = os.path.realpath(path)
         if path.startswith(rtb_root):
             assert os.path.join("rtbdata", os.path.relpath(path, rtb_root)) in dests, label
     import roboticstoolbox as rtb
     for name in ("Puma560", "Panda", "Stanford", "Cobra600", "UR5"):
         meshdir = getattr(getattr(rtb.models.DH, name)(), "meshdir", None) if hasattr(rtb.models.DH, name) else None
         if meshdir is not None:
-            rel = os.path.relpath(str(meshdir), rtb_root)
+            rel = os.path.relpath(os.path.realpath(str(meshdir)), rtb_root)
             assert any(d.startswith(os.path.join("rtbdata", rel)) for d in dests), f"{name}: {rel}"
 
 
@@ -122,14 +125,23 @@ def test_excludes_do_not_hit_modules_the_app_imports():
 
     for mod in cfg.HIDDEN_IMPORTS + cfg.SELF_TEST_IMPORTS:
         assert not hit(mod), mod
+    # the optional Knowledge Map tab imports Qt WebEngine -- only lazily (inside functions, failures caught), only in
+    # gui/kmap_view.py, and only modules that an MRSTUDIO_BUNDLE_KMAP build takes out of EXCLUDES
+    lazy_ok = {ROOT / "mrstudio" / "gui" / "kmap_view.py"}
+    webengine = set(cfg.WEBENGINE_MODULES)
     for py in (ROOT / "mrstudio").rglob("*.py"):
-        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+        top = {id(n) for n in tree.body}
+        for node in ast.walk(tree):
             names = []
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                 names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
             for n in names:
+                if py in lazy_ok and id(node) not in top and any(
+                        n == m or n.startswith(m + ".") for m in webengine):
+                    continue
                 assert not hit(n), f"{py.relative_to(ROOT)} imports excluded module {n}"
 
 
@@ -448,3 +460,247 @@ def test_third_party_notice_versions_match_lock():
     assert set(table) == set(rows), f"notice rows missing: {set(rows) - set(table)}"
     for row, pkg in rows.items():
         assert table[row] == lock[pkg], f"THIRD_PARTY_NOTICES '{row}' says {table[row]}, the lock bundles {lock[pkg]}"
+
+
+# ----------------------------------------------------------------------------- optional Knowledge Map (MRSTUDIO_BUNDLE_KMAP)
+def _fake_map(root: Path, edition: str | None = "student") -> Path:
+    """A tiny stand-in for a built map folder (never the real map)."""
+    (root / "pyodide").mkdir(parents=True)
+    (root / "index.html").write_text("<!doctype html><title>Robotics Knowledge Map</title>", encoding="utf-8")
+    (root / "pyodide" / "pyodide.js").write_text("// fake\n", encoding="utf-8")
+    (root / ".DS_Store").write_bytes(b"junk")
+    if edition is not None:
+        (root / "build-info.json").write_text('{"edition": "%s"}' % edition, encoding="utf-8")
+    return root
+
+
+def _run_spec(monkeypatch, env: dict) -> dict:
+    """Execute mrstudio.spec with PyInstaller stubbed out; returns what it passed to Analysis()."""
+    import types
+    hooks = types.ModuleType("PyInstaller.utils.hooks")
+    hooks.collect_submodules = lambda pkg, on_error=None: [f"{pkg}.collected"]
+    hooks.copy_metadata = lambda dist: [(f"/meta/{dist}.dist-info", f"{dist}.dist-info")]
+    for name, mod in (("PyInstaller", types.ModuleType("PyInstaller")),
+                      ("PyInstaller.utils", types.ModuleType("PyInstaller.utils")), ("PyInstaller.utils.hooks", hooks)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    for k in (cfg.KMAP_BUNDLE_ENV, cfg.KMAP_EDITION_ENV):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv(cfg.KMAP_LEAK_CHECK_ENV, "skip")          # the content test has its own tests below
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    got = {}
+
+    def analysis(scripts, **kw):
+        got.update(kw)
+        return types.SimpleNamespace(pure=[], scripts=[], binaries=[], datas=[])
+
+    stub = lambda *a, **k: None  # noqa: E731
+    ns = {"SPECPATH": str(PKG), "Analysis": analysis, "PYZ": stub, "EXE": stub, "COLLECT": stub, "BUNDLE": stub,
+          "__file__": str(PKG / "mrstudio.spec"), "__name__": "__main__"}
+    exec(compile((PKG / "mrstudio.spec").read_text(encoding="utf-8"), "mrstudio.spec", "exec"), ns)
+    return got
+
+
+def _standard_build_lists() -> dict:
+    """The Analysis() lists of the standard build, computed as the spec did before the Knowledge Map option."""
+    hidden = list(cfg.HIDDEN_IMPORTS) + cfg.optional_hidden_imports() + ["bundle_config"]
+    for pkg in cfg.COLLECT_ALL_SUBMODULES:
+        hidden += [f"{pkg}.collected"]
+    if sys.platform != "win32":
+        hidden.remove("OpenGL.platform.win32")
+    if sys.platform != "darwin":
+        hidden.remove("OpenGL.platform.darwin")
+    datas = cfg.all_package_data() + [(os.path.join(str(ROOT), f), ".") for f in cfg.EXTRA_FILES]
+    for dist in cfg.METADATA_DISTS:
+        datas += [(f"/meta/{dist}.dist-info", f"{dist}.dist-info")]
+    return {"hiddenimports": hidden, "datas": datas, "excludes": list(cfg.EXCLUDES)}
+
+
+def test_kmap_option_is_off_by_default():
+    assert cfg.kmap_bundle({}) is None and cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: "  "}) is None
+    assert cfg.excludes_for(None) == cfg.EXCLUDES
+    assert cfg.kmap_hidden_imports(None) == [] and cfg.kmap_datas(None) == []
+    # the standard installer never ships Qt WebEngine
+    assert set(cfg.WEBENGINE_MODULES) <= set(cfg.EXCLUDES)
+    assert not any(m.startswith("PySide6.QtWebEngine") for m in cfg.HIDDEN_IMPORTS + cfg.SELF_TEST_IMPORTS)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the spec needs the conda DLL folders on Windows")
+def test_spec_standard_build_is_unchanged(monkeypatch):
+    got = _run_spec(monkeypatch, {})
+    want = _standard_build_lists()
+    for key in ("hiddenimports", "datas", "excludes"):
+        assert got[key] == want[key], key
+    assert not any(d.startswith("kmap") for _s, d in got["datas"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the spec needs the conda DLL folders on Windows")
+def test_spec_bundles_kmap_when_asked(monkeypatch, tmp_path):
+    root = _fake_map(tmp_path / "content" / "student")
+    got = _run_spec(monkeypatch, {cfg.KMAP_BUNDLE_ENV: str(root)})
+    want = _standard_build_lists()
+    assert got["excludes"] == [m for m in want["excludes"] if m not in cfg.WEBENGINE_MODULES]
+    assert sorted(got["hiddenimports"]) == sorted(want["hiddenimports"] + cfg.WEBENGINE_MODULES)
+    extra = got["datas"][len(want["datas"]):]
+    assert got["datas"][:len(want["datas"])] == want["datas"]
+    assert sorted(extra) == sorted([(str(root / "build-info.json"), "kmap"), (str(root / "index.html"), "kmap"),
+                                    (str(root / "pyodide" / "pyodide.js"), os.path.join("kmap", "pyodide"))])
+    for m in cfg.WEBENGINE_MODULES:
+        assert _exists(m), m
+
+
+@pytest.mark.parametrize("plant", ["x_js", "instructor_dir", "edition", "no_build_info", "edition_env", "missing"])
+def test_kmap_bundle_refuses_leaky_content(tmp_path, plant):
+    root = _fake_map(tmp_path / "m", edition=None if plant == "no_build_info" else
+                     ("instructor" if plant == "edition" else "student"))
+    env = {cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: "skip"}
+    if plant == "x_js":
+        (root / "data").mkdir()
+        (root / "data" / "x_test.js").write_text("// planted\n", encoding="utf-8")
+    elif plant == "instructor_dir":
+        (root / "instructor").mkdir()
+    elif plant == "edition_env":
+        env[cfg.KMAP_EDITION_ENV] = "instructor"
+    elif plant == "missing":
+        env[cfg.KMAP_BUNDLE_ENV] = str(tmp_path / "nowhere")
+    with pytest.raises(SystemExit) as e:
+        cfg.kmap_bundle(env)
+    assert "MRSTUDIO_BUNDLE_KMAP" in str(e.value)
+
+
+def test_kmap_bundle_accepts_clean_student_map(tmp_path):
+    root = _fake_map(tmp_path / "m")
+    got = cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: "skip"})
+    assert got == {"dir": str(root), "edition": "student"}
+    assert ".DS_Store" not in {os.path.basename(s) for s, _ in cfg.kmap_datas(got)}
+
+
+def test_kmap_bundle_refuses_a_folder_inside_the_repo():
+    with pytest.raises(SystemExit):
+        cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(ROOT / "mrstudio" / "data" / "kmap"), cfg.KMAP_LEAK_CHECK_ENV: "skip"})
+
+
+def _fake_leak_check(tmp_path: Path, exit_code: int) -> Path:
+    script = tmp_path / "leak_check.py"
+    script.write_text("import sys\nprint('args', sys.argv[1:])\nprint('FINDING: planted' if %d else 'OK')\n"
+                      "sys.exit(%d)\n" % (exit_code, exit_code), encoding="utf-8")
+    return script
+
+
+def test_leak_check_gate_unset_refuses_a_student_map(tmp_path):
+    root = _fake_map(tmp_path / "content" / "student")
+    with pytest.raises(SystemExit, match=cfg.KMAP_LEAK_CHECK_ENV):
+        cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(root)})
+    assert cfg.leak_check_problems(str(root), "student", {})                      # unset: a problem
+    assert cfg.leak_check_problems(str(root), "student", {cfg.KMAP_LEAK_CHECK_ENV: "skip"}) == []
+    assert cfg.leak_check_problems(str(root), "student", {cfg.KMAP_LEAK_CHECK_ENV: str(tmp_path / "nope.py")})
+    assert cfg.leak_check_problems(str(root), "instructor", {}) == []             # the gate is for the student edition
+
+
+def test_leak_check_gate_runs_the_script_and_stops_on_failure(tmp_path):
+    root = _fake_map(tmp_path / "content" / "student")
+    ok = _fake_leak_check(tmp_path / "a", 0) if (tmp_path / "a").mkdir() is None else None
+    env = {cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: str(ok)}
+    assert cfg.kmap_bundle(env) == {"dir": str(root), "edition": "student"}
+    (tmp_path / "b").mkdir()
+    bad = _fake_leak_check(tmp_path / "b", 1)
+    with pytest.raises(SystemExit, match="leak check failed.*planted"):
+        cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: str(bad)})
+
+
+def test_leak_check_gate_passes_the_instructor_sibling_as_control(tmp_path):
+    root = _fake_map(tmp_path / "content" / "student")
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        import types
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+    (tmp_path / "s").mkdir()
+    script = _fake_leak_check(tmp_path / "s", 0)
+    env = {cfg.KMAP_LEAK_CHECK_ENV: str(script)}
+    assert cfg.leak_check_problems(str(root), "student", env, run=run) == []
+    assert "--control" not in seen[0] and seen[0][2] == str(root)
+    (tmp_path / "content" / "instructor").mkdir()
+    assert cfg.leak_check_problems(str(root), "student", env, run=run) == []
+    assert seen[1][-2:] == ["--control", str(tmp_path / "content" / "instructor")]
+
+
+def test_kmap_bundle_refuses_x_files_with_any_case_suffix_and_symlinks(tmp_path):
+    for i, name in enumerate(["X_01.js", "x_01.JS", "x_01.js.gz", "x_01.mjs"]):
+        root = _fake_map(tmp_path / f"m{i}")
+        (root / name).write_text("// planted\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match="answer file"):
+            cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: "skip"})
+    if hasattr(os, "symlink") and sys.platform != "win32":
+        root = _fake_map(tmp_path / "ml")
+        (root / "link.js").symlink_to(tmp_path / "m0" / "index.html")
+        with pytest.raises(SystemExit, match="symbolic link"):
+            cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: "skip"})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the spec needs the conda DLL folders on Windows")
+def test_spec_refuses_a_planted_x_js(monkeypatch, tmp_path):
+    root = _fake_map(tmp_path / "m")
+    (root / "x_test.js").write_text("// planted\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="x_test.js"):
+        _run_spec(monkeypatch, {cfg.KMAP_BUNDLE_ENV: str(root)})
+
+
+def test_launcher_kmap_checks(tmp_path):
+    import launcher
+    root = _fake_map(tmp_path / "m")
+    rep = launcher._Report(None)
+    launcher.kmap_checks(rep, root)
+    text = "\n".join(rep.lines)
+    assert rep.failed == 0, text
+    assert "serves index.html and pyodide/pyodide.js" in text and "no instructor content" in text
+    (root / "x_test.js").write_text("// planted\n", encoding="utf-8")
+    rep = launcher._Report(None)
+    launcher.kmap_checks(rep, root)
+    assert rep.failed == 1 and any("x_test.js" in ln for ln in rep.lines)
+    (root / "x_test.js").unlink()
+    (root / "pyodide" / "pyodide.js").unlink()
+    rep = launcher._Report(None)
+    launcher.kmap_checks(rep, root)
+    assert rep.failed == 1 and any("pyodide/pyodide.js" in ln and ln.startswith("FAIL") for ln in rep.lines)
+
+
+def test_launcher_points_qt_webengine_at_the_bundled_helper(tmp_path, monkeypatch):
+    """Frozen macOS app: the helper process lives in Contents/Frameworks/QtWebEngineCore.framework/Versions/A."""
+    import launcher
+    base = tmp_path / "MR Studio.app" / "Contents"
+    a = base / "Frameworks" / "QtWebEngineCore.framework" / "Versions" / "A"
+    helper = a / "Helpers" / "QtWebEngineProcess.app" / "Contents" / "MacOS" / "QtWebEngineProcess"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("x")
+    (a / "Resources" / "qtwebengine_locales").mkdir(parents=True)
+    (base / "MacOS").mkdir()
+    for v in ("QTWEBENGINEPROCESS_PATH", "QTWEBENGINE_RESOURCES_PATH", "QTWEBENGINE_LOCALES_PATH"):
+        monkeypatch.setenv(v, "x")          # recorded, so that it is removed again after the test
+        monkeypatch.delenv(v)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(base / "MacOS" / "MRStudio"))
+    launcher._webengine_paths()
+    assert os.environ["QTWEBENGINEPROCESS_PATH"] == str(helper)
+    assert os.environ["QTWEBENGINE_RESOURCES_PATH"] == str(a / "Resources")
+    assert os.environ["QTWEBENGINE_LOCALES_PATH"] == str(a / "Resources" / "qtwebengine_locales")
+    monkeypatch.setenv("QTWEBENGINEPROCESS_PATH", "/mine")      # a user's own setting stays
+    launcher._webengine_paths()
+    assert os.environ["QTWEBENGINEPROCESS_PATH"] == "/mine"
+
+
+def test_leak_check_skip_is_refused_outside_the_test_suite(tmp_path, monkeypatch):
+    root = _fake_map(tmp_path / "content" / "student")
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    got = cfg.leak_check_problems(str(root), "student", {cfg.KMAP_LEAK_CHECK_ENV: "skip"})
+    assert got and "only allowed inside the test suite" in got[0]
+
+
+def test_kmap_bundle_prints_the_leak_check_result(tmp_path, capsys):
+    root = _fake_map(tmp_path / "content" / "student")
+    script = _fake_leak_check(tmp_path, 0)
+    cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: str(script)})
+    err = capsys.readouterr().err
+    assert "leak check: passed (" in err and "control no" in err

@@ -4,9 +4,9 @@ This folder turns MR Studio into installers that need no Python:
 
 | Platform | Result (in `packaging/dist/`) | What students do |
 |---|---|---|
-| macOS 14 or later (Apple Silicon) | `MR-Studio-1.0.0-macOS-arm64.dmg` | open the .dmg and drag **MR Studio** onto **Applications** |
-| Windows 10/11 (64-bit) | `MR-Studio-1.0.0-Windows-x64-setup.exe` | double-click it: Next, Next, Finish (no administrator rights needed) |
-| Windows, no install | `MR-Studio-1.0.0-Windows-x64.zip` | unzip it and double-click `MRStudio\MRStudio.exe` |
+| macOS 14 or later (Apple Silicon) | `MR-Studio-2026.12.0-macOS-arm64.dmg` | open the .dmg and drag **MR Studio** onto **Applications** |
+| Windows 10/11 (64-bit) | `MR-Studio-2026.12.0-Windows-x64-setup.exe` | double-click it: Next, Next, Finish (no administrator rights needed) |
+| Windows, no install | `MR-Studio-2026.12.0-Windows-x64.zip` | unzip it and double-click `MRStudio\MRStudio.exe` |
 
 PyInstaller freezes Python 3.11 and every library (Pinocchio, Robotics Toolbox, TOPP-RA, PySide6, …)
 into one folder. You can only build an installer **on the platform it is for**, so you cannot make the
@@ -29,7 +29,7 @@ Windows installer on a Mac. Use GitHub Actions (option A) to get both without ow
    `--self-test`, and makes the installers.
 3. Open the repository on github.com, then **Actions**, then the latest run. Download **MR-Studio-Windows** and
    **MR-Studio-macOS** from the *Artifacts* box. Each is a zip that contains the installer and the self-test report.
-4. Optional: `git tag v1.0.0 && git push --tags` also attaches the installers to a GitHub *Release*
+4. Optional: `git tag v2026.12.0 && git push --tags` also attaches the installers to a GitHub *Release*
    page that you can give to students.
 
 A run takes about 20–30 minutes. You can start one by hand with **Actions**, then **build installers**, then **Run workflow**.
@@ -93,7 +93,41 @@ console, so read `st.txt`. Normal options also work: `--robot`, `--tab`, `--proj
 * the bundled and example URDFs import;
 * the theory-panel equations render;
 * the ffmpeg binary for the Record button is present;
-* every tab module imports.
+* every tab module imports;
+* with a bundled Knowledge Map only: Qt WebEngine imports, `index.html` and `pyodide/pyodide.js` are served by the
+  `kmap:` scheme handler, `../` is refused, and there is no `x_*.js` or instructor content.
+
+## Optional: the Knowledge Map tab (`MRSTUDIO_BUNDLE_KMAP`, local builds only)
+
+The standard build (GitHub Actions, and every build without the variable) has **no** map and **no** Qt WebEngine.
+The public repository and its CI never contain or bundle map content. To make a local installer with the
+embedded **⑰ Knowledge Map** tab (see `docs/KMAP-LINKING.md`, section 1a):
+
+```bash
+MRSTUDIO_BUNDLE_KMAP="<built map folder, e.g. …/Robotics Knowledge Map App/content/student>" \
+MRSTUDIO_KMAP_LEAK_CHECK="<path of the map pipeline's tests/leak_check.py>" \
+  ./packaging/build_macos.sh
+```
+
+* `MRSTUDIO_KMAP_LEAK_CHECK` (**required for a student map**) is the path of the map pipeline's `tests/leak_check.py`
+  (no path is built into this public repository). The build runs it on the map folder (`--control <sibling
+  instructor folder>` when one exists next to it, e.g. `content/instructor`) and **stops** if it reports anything;
+  it also stops if the variable is unset or the file is missing. The name checks below only see file names; this
+  one reads the data files (answer keys, withheld solutions, exam text). `MRSTUDIO_KMAP_LEAK_CHECK=skip` turns it
+  off inside the test suite only (a real build refuses it). The build prints
+  `Knowledge Map bundle: <folder> (<edition>); leak check: passed (<script>, control yes|no)` so the log shows the gate ran. It does not apply to a map built for the instructor edition.
+
+* `MRSTUDIO_KMAP_EDITION` (default `student`) is the edition the map must be. The build **stops** if the folder
+  has no `index.html`, contains any `x_*` file (any case, any suffix: `X_01.JS`, `x_01.js.gz`, `x_01.mjs`), a folder called `instructor`, a symbolic link, has no `build-info.json` or one whose
+  `edition` differs, or lies inside this repository (`bundle_config.kmap_bundle`).
+* With the variable, `bundle_config` takes Qt WebEngine and what it needs (`WEBENGINE_MODULES`: QtWebEngineCore,
+  QtWebEngineWidgets, QtWebChannel, QtQuick, QtQml, QtQuickWidgets, QtPositioning) out of `EXCLUDES`, adds them as
+  hidden imports (PyInstaller's PySide6 hooks bring `QtWebEngineProcess` and its resources) and copies the map to
+  `kmap/` in the bundle. Expect roughly +300 MB for Qt WebEngine and +200 MB for the map.
+* Without the variable the module, data and exclude lists are exactly the standard ones (`tests/test_packaging.py`
+  executes the spec both ways).
+* Check the result with `--self-test` (the Knowledge Map lines appear only when a map is bundled) and by opening the
+  last tab.
 
 ## Files
 
@@ -114,7 +148,7 @@ console, so read `st.txt`. Normal options also work: `--robot`, `--tab`, `--proj
 What gets bundled:
 * **Data files:** the KUKA iiwa URDF in `mrstudio/data`. From rtb-data (146 MB), only the 9 example URDFs and the
   PUMA 560 and Panda STL folders (about 10 MB), because `rtb.models.DH.Puma560()` and `.Panda()` fail without them.
-* **Excluded:** Qt WebEngine (about 300 MB), Qt Quick, Qt 3D, Qt Multimedia and the other Qt modules MR Studio
+* **Excluded:** Qt WebEngine (about 300 MB; only an `MRSTUDIO_BUNDLE_KMAP` build includes it), Qt Quick, Qt 3D, Qt Multimedia and the other Qt modules MR Studio
   never uses, plus tkinter and the optional Swift and bdsim back-ends of the toolbox.
 * **Expected size:** about 450–600 MB unpacked and 200–250 MB as a `.dmg` or `setup.exe`. Most of it is Qt, SciPy and SymPy.
 
