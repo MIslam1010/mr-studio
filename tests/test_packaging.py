@@ -193,8 +193,9 @@ def test_build_macos_uses_the_real_venv_and_stops_on_a_bad_signature():
 def test_build_macos_script():
     sh = PKG / "build_macos.sh"
     assert os.access(sh, os.X_OK)
-    if shutil.which("bash"):
-        subprocess.run(["bash", "-n", str(sh)], check=True)
+    bash = shutil.which("bash")      # full path: plain "bash" finds Windows' empty WSL launcher before Git's bash
+    if bash:
+        subprocess.run([bash, "-n", str(sh)], check=True)
     text = sh.read_text(encoding="utf-8")
     for needle in ("mrstudio.spec", "--self-test", "hdiutil create", "requirements-build.txt", "set -euo pipefail"):
         assert needle in text, needle

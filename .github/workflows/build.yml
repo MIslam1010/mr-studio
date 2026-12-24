@@ -190,7 +190,11 @@ jobs:
       # skipped check), so on Windows they doubled the slowest part of the job. test_validation.py's other tests
       # share the `run` fixture (one full V.run_all), so they go too -- deselecting test_all_checks_pass alone
       # would save nothing; they check the report's structure, which does not depend on the OS.
+      # MRSTUDIO_PYTEST_HARD_EXIT: end with pytest's own status right after the summary (tests/conftest.py). On macOS
+      # Qt crashed now and then while Python shut down, after all tests had passed (exit code 139).
       - name: Run tests
+        env:
+          MRSTUDIO_PYTEST_HARD_EXIT: "1"
         run: |
           python -m pip install -r requirements-dev.txt
           python -m pytest -q -ra --durations=10 tests \
