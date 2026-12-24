@@ -95,10 +95,20 @@ def qapp():
     if _hard_exit():
         return   # the process ends with os._exit right after the terminal summary
     from shiboken6 import isValid
-    widgets = list(app.topLevelWidgets())
-    for obj in [app] + widgets:
-        for t in obj.findChildren(QtCore.QTimer):
+    # Collect first, then keep the garbage collector off while Qt's lists are turned into Python objects: a
+    # collection in the middle of topLevelWidgets() deleted closed test windows that were still in the list
+    # (segmentation fault in PySide::getWrapperForQObject, now and then).
+    gc.collect()
+    gc.disable()
+    try:
+        widgets = list(app.topLevelWidgets())
+        timers = [t for obj in [app] + widgets for t in obj.findChildren(QtCore.QTimer)]
+    finally:
+        gc.enable()
+    for t in timers:
+        if isValid(t):
             t.stop()
+    del timers
     for w in widgets:   # the app's quit hooks: worker threads joined, timers stopped, hardware released
         fn = (getattr(w, "shutdown_pages", None) or getattr(w, "shutdown", None)) if isValid(w) else None
         if callable(fn):
