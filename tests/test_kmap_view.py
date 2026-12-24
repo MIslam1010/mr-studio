@@ -307,6 +307,9 @@ sys.path.insert(0, sys.argv[1])
 from PySide6 import QtWidgets
 from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
 from mrstudio.gui import kmap_view as K
+GL = QSGRendererInterface.GraphicsApi.OpenGL
+if QQuickWindow.graphicsApi() == GL:        # already Qt's default on Linux (macOS: Metal, Windows: Direct3D):
+    QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Null)      # start from another one everywhere
 before = QQuickWindow.graphicsApi()
 ok = K.prepare(sys.argv[2])
 app = QtWidgets.QApplication([])
