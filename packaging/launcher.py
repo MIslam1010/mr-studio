@@ -142,6 +142,19 @@ def kmap_checks(rep: _Report, root, edition: str = "student") -> None:
         return f"{os.path.getsize(p) / 1e6:.1f} MB"
     _step(rep, "Knowledge Map: index.html present", _index)
 
+    def _helper():
+        """The page itself is drawn by Qt's helper process; without it the map tab stays empty (macOS app bundle)."""
+        if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+            return "not a macOS app bundle: nothing to check"
+        p = os.environ.get("QTWEBENGINEPROCESS_PATH", "")
+        if not (os.path.isfile(p) and os.access(p, os.X_OK)):
+            raise FileNotFoundError(p or "QtWebEngineProcess is not in the app's QtWebEngineCore.framework")
+        for v in ("QTWEBENGINE_RESOURCES_PATH", "QTWEBENGINE_LOCALES_PATH"):
+            if not os.path.isdir(os.environ.get(v, "")):
+                raise FileNotFoundError(f"{v}: {os.environ.get(v) or 'not set'}")
+        return "helper process, resources and locales found"
+    _step(rep, "Knowledge Map: Qt WebEngine helper process", _helper)
+
     def _served():
         from mrstudio.gui.kmap_view import serve_check
         out = []
@@ -384,15 +397,17 @@ def _cli_exit(fn, report: str | None) -> None:
 
 
 def _webengine_paths() -> None:
-    """macOS app bundle with the Knowledge Map: PyInstaller leaves Qt WebEngine's helper process and its resources
-    in ``Contents/Frameworks/QtWebEngineCore.framework/Versions/A`` only, but Qt looks for them in
-    ``Frameworks/PySide6/Qt/lib/QtWebEngineCore.framework`` (no ``Helpers`` there), so the map tab never started.
-    Point Qt at the copy that exists (an explicit setting of the user is kept)."""
+    """macOS app bundle with the Knowledge Map: point Qt WebEngine at its helper process and resources (an explicit
+    setting of the user is kept). They are in ``Frameworks/PySide6/Qt/lib/QtWebEngineCore.framework``; a build made
+    through a linked ``.venv`` had them in ``Frameworks/QtWebEngineCore.framework`` only, where Qt does not look."""
     if sys.platform != "darwin" or not getattr(sys, "frozen", False):
         return
-    base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(sys.executable))), "Frameworks",
-                        "QtWebEngineCore.framework", "Versions", "A")
-    helper = os.path.join(base, "Helpers", "QtWebEngineProcess.app", "Contents", "MacOS", "QtWebEngineProcess")
+    frameworks = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(sys.executable))), "Frameworks")
+    for sub in (("PySide6", "Qt", "lib"), ()):
+        base = os.path.join(frameworks, *sub, "QtWebEngineCore.framework", "Versions", "A")
+        helper = os.path.join(base, "Helpers", "QtWebEngineProcess.app", "Contents", "MacOS", "QtWebEngineProcess")
+        if os.path.isfile(helper):
+            break
     res = os.path.join(base, "Resources")
     if os.path.isfile(helper):
         os.environ.setdefault("QTWEBENGINEPROCESS_PATH", helper)

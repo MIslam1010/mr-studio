@@ -1,16 +1,17 @@
-"""Guided lessons for students (SBEG 361 / SBEG 461): short step-by-step scripts with typed-answer checks.
+"""Guided lessons for students (SBEG 361 / 461 / 463): short step-by-step scripts with typed-answer checks.
 
 A :class:`Lesson` is a list of :class:`Step` objects.  Each step tells the student, in plain language, what to
 compute (by hand or with the app), which tab and robot to open to see it (:class:`Target`), and asks for one
 number.  The :class:`Check` compares the typed number with a reference value that is **computed** here with
 Lynch & Park's ``modern_robotics`` package and MR Studio's own models (``robots.get_robot``,
-``kinematics``, ``dynamics.DynamicsEngine``, ``trajectory.time_scaling``) -- nothing is typed in by hand.
+``kinematics``, ``dynamics.DynamicsEngine``, ``trajectory.time_scaling``, ``task_control.projection``,
+``grasping``, ``mobile``) -- nothing is typed in by hand.
 
 The numbers of each lesson (joint angles, gains, ...) are drawn deterministically from a seed made from the
 lesson id and the scenario/step tag (:func:`seed_for`, SHA-256, so they do not change between runs or
 machines; Python's own ``hash`` is salted per process and is not used).
 
-Lessons (course, week as in the revised SBEG 361 / 461 schedules):
+Lessons (course, week as in the revised SBEG 361 / 461 schedules and the SBEG 463 version-2 schedule):
 
 * SBEG 361 W06  product-of-exponentials forward kinematics (planar 3R arm)
 * SBEG 361 W09  space and body Jacobians (planar 2R arm)
@@ -21,6 +22,11 @@ Lessons (course, week as in the revised SBEG 361 / 461 schedules):
 * SBEG 461 W05  PD control of one joint: error dynamics
 * SBEG 461 W06  computed-torque control (planar 2R arm)
 * SBEG 461 W10  cubic and quintic time scaling (planar 2R arm)
+* SBEG 463 W03  force control and the hybrid projection P (planar 2R arm on a table)
+* SBEG 463 W06  contact kinematics and form closure (box, four frictionless fingers)
+* SBEG 463 W07  friction cones, force closure and grip force (box, two frictional fingers)
+* SBEG 463 W09  wheel speeds of mecanum, omniwheel, diff-drive and car robots
+* SBEG 463 W11  diff-drive wheel odometry and its drift
 
 Section references are to Modern Robotics (Lynch & Park); no equation numbers are cited here.
 """
@@ -115,7 +121,7 @@ class Step:
 @dataclass
 class Lesson:
     id: str
-    course: str          # "SBEG 361" / "SBEG 461"
+    course: str          # "SBEG 361" / "SBEG 461" / "SBEG 463"
     week: int
     title: str
     minutes: int
@@ -743,11 +749,346 @@ def _lesson_time_scaling() -> Lesson:
 
 
 # ------------------------------------------------------------------------------------------------
+# SBEG 463
+# ------------------------------------------------------------------------------------------------
+
+G0 = 9.81           # m/s², the value used by the course robots
+
+
+def _lesson_force_control() -> Lesson:
+    lid = "463-w03-force-control"
+    rng = rng_for(lid)
+    rob, L1, L2, m1, m2 = _r2_params()
+    eng = _engine(R2_NAME)
+    from .kinematics import point_jacobian
+    from .task_control import projection
+    A = np.array([[0.0, 1.0]])                 # natural constraint: no tip velocity along the table normal (y)
+
+    def J2(t):
+        return point_jacobian(rob, t)[:2]
+
+    def P_matrix(t):
+        J = J2(t)
+        Lam = np.linalg.inv(J @ np.linalg.solve(eng.mass_matrix(t), J.T))     # Λ = (J M⁻¹ Jᵀ)⁻¹
+        return projection(A, Lam)
+    while True:
+        th = np.array([_pick(rng, [10, 20, 30, 45]), _pick(rng, [-120, -110, -100, -90, -80])], float) * DEG
+        f = float(_pick(rng, [10, 15, 20]))
+        Fd = np.array([0.0, -f])
+        J = J2(th)
+        tau = eng.gravity_torque(th) + J.T @ Fd
+        F_bad = np.linalg.solve(J.T, 0.9 * eng.gravity_torque(th) + J.T @ Fd - eng.gravity_torque(th))
+        if (min(abs((J.T @ Fd)[0]), abs(tau).min()) > 0.1 and F_bad[1] < 0 and abs(F_bad[1] + f) > 0.03 * f
+                and abs(P_matrix(th)[1, 0]) > 0.05):
+            break
+    tgt = Target("AdvancedControlTab", R2_NAME)
+    th_txt = f"θ1 = {_d(th[0])}, θ2 = {_d(th[1])}"
+    intro = (f"<p>The planar 2R arm (rods of {_n(L1)} m / {_n(m1)} kg and {_n(L2)} m / {_n(m2)} kg, gravity "
+             "$9.81$ m/s² along $-y$) reaches down to a horizontal table and must press on it.  Its tip rests in a "
+             "small dimple, so the table can push back in any direction.  $\\mathcal{F}_{tip}$ is the force the "
+             "<b>arm applies to the table</b>; at rest the joint torques balance gravity and that force "
+             "(MR Sec. 11.5):</p>"
+             "$$\\tau = g(\\theta) + J^{T}(\\theta)\\mathcal{F}_{tip}$$"
+             "<p>Without a force sensor the controller commands $\\tau = \\tilde{g}(\\theta) + J^{T}(\\theta)"
+             "\\mathcal{F}_d$, with $\\tilde{g}$ its model of the gravity torques.  $J$ is the $2\\times 2$ "
+             "Jacobian of the tip point $(x, y)$.</p>")
+    steps = [
+        Step(f"<p>The arm is at <b>{th_txt}</b> and must press down with $\\mathcal{{F}}_d = ({_n(Fd[0])}, "
+             f"{_n(Fd[1])})$ N.  What does the force term $J^{{T}}\\mathcal{{F}}_d$ ask of joint 1?</p>",
+             tgt, Check("force part (Jᵀ F_d)₁", "N·m", lambda: float((J2(th).T @ Fd)[0]), abs_tol=1e-3),
+             "<p>Only $F_y$ is nonzero, so $(J^{T}\\mathcal{F}_d)_1 = J_{21}F_y$ with "
+             "$J_{21} = L_1\\cos\\theta_1 + L_2\\cos(\\theta_1+\\theta_2)$.</p>"),
+        Step("<p>Add gravity compensation (perfect model, $\\tilde{g} = g$).  What is the total torque "
+             "$\\tau_1$?</p>",
+             tgt, Check("τ₁ = g₁ + (Jᵀ F_d)₁", "N·m",
+                        lambda: float((eng.gravity_torque(th) + J2(th).T @ Fd)[0]), abs_tol=1e-3),
+             "<p>$g_1$ is the moment of both link weights about joint 1, as in the Newton–Euler lesson.</p>"),
+        Step("<p>And the total torque $\\tau_2$ of joint 2?</p>",
+             tgt, Check("τ₂ = g₂ + (Jᵀ F_d)₂", "N·m",
+                        lambda: float((eng.gravity_torque(th) + J2(th).T @ Fd)[1]), abs_tol=1e-3),
+             "<p>$J_{22} = L_2\\cos(\\theta_1+\\theta_2)$; $g_2$ comes from link 2's weight only.</p>"),
+        Step("<p>Suppose the gravity model is 10 % too small: $\\tilde{g} = 0.9\\,g$.  The arm still commands "
+             "$\\tau = \\tilde{g} + J^{T}\\mathcal{F}_d$, but the real statics are $\\tau = g + J^{T}"
+             "\\mathcal{F}_{tip}$.  What vertical force $F_{tip,y}$ does the arm really apply to the table?  "
+             "(Negative = pressing down.)</p>",
+             tgt, Check("real F_tip,y", "N", lambda: float(np.linalg.solve(
+                 J2(th).T, 0.9 * eng.gravity_torque(th) + J2(th).T @ Fd - eng.gravity_torque(th))[1]),
+                        abs_tol=1e-3),
+             "<p>$\\mathcal{F}_{tip} = \\mathcal{F}_d - J^{-T}(g - \\tilde{g})$: solve "
+             "$J^{T}\\Delta\\mathcal{F} = 0.1\\,g$.  This is why sensorless force control needs a good gravity "
+             "model.</p>"),
+        Step("<p>Hybrid motion–force control (MR Sec. 11.6): the table gives the natural constraint "
+             "$A\\mathcal{V} = 0$ with $A = (0, 1)$ (no tip velocity along $y$).  With the task-space mass "
+             "matrix $\\Lambda = (JM^{-1}J^{T})^{-1}$ the motion wrenches are projected by</p>"
+             "$$P = I - A^{T}(A\\Lambda^{-1}A^{T})^{-1}A\\Lambda^{-1}$$"
+             f"<p>At {th_txt}, what is the entry $P_{{21}}$ (row 2, column 1)?</p>",
+             tgt, Check("P₂₁", "", lambda: float(P_matrix(th)[1, 0]), abs_tol=1e-4),
+             "<p>With $A = (0, 1)$ the formula reduces to $P_{21} = -(\\Lambda^{-1})_{21}/(\\Lambda^{-1})_{22}$ "
+             "and $P_{11} = 1$, $P_{12} = P_{22} = 0$.  $M(\\theta)$ is the mass matrix of the SBEG 461 lesson.  "
+             "In the tab, run <i>Hybrid motion–force: wiping</i> to see the split in action.</p>"),
+    ]
+    intro += (f"<p><b>Numbers for this lesson:</b> {th_txt}; desired force "
+              f"$\\mathcal{{F}}_d = ({_n(Fd[0])}, {_n(Fd[1])})$ N.</p>")
+    return Lesson(lid, "SBEG 463", 3, "Force control and hybrid motion–force control", 30, steps, intro,
+                  "MR Secs. 11.5–11.6", dict(theta=th, Fd=Fd))
+
+
+def _lesson_form_closure() -> Lesson:
+    lid = "463-w06-form-closure"
+    rng = rng_for(lid)
+    from . import grasping as gr
+    a, b = 0.15, 0.10                         # half width (x) and half height (y) of the box, m
+    while True:
+        y1 = float(_pick(rng, [0.02, 0.04, 0.06, 0.08]))
+        y2 = float(_pick(rng, [-0.08, -0.06, -0.04, -0.02]))
+        x3 = float(_pick(rng, [0.03, 0.06, 0.09, 0.12]))
+        x4 = float(_pick(rng, [-0.12, -0.09, -0.06, -0.03]))
+        c = np.array([_pick(rng, [-0.3, -0.2, 0.2, 0.3]), _pick(rng, [-0.2, 0.0, 0.25])])
+        if abs((x3 - x4) / (y1 - y2) - 1) > 0.2 and abs(x3 - c[0]) > 0.02:
+            break
+
+    def contacts(x4_=x4):
+        return [gr.Contact((-a, y1), (1, 0), 0.0, "1"), gr.Contact((a, y2), (-1, 0), 0.0, "2"),
+                gr.Contact((x3, -b), (0, 1), 0.0, "3"), gr.Contact((x4_, b), (0, -1), 0.0, "4")]
+
+    def lost_at() -> float:
+        lo, hi = x4, a                        # closed at x4, open with finger 4 at the top-right corner
+        assert gr.form_closure(contacts(lo)).closed and not gr.form_closure(contacts(hi)).closed
+        while hi - lo > 1e-7:
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if gr.form_closure(contacts(mid)).closed else (lo, mid)
+        return 0.5 * (lo + hi)
+    V = gr.twist_from_cor(c, 1.0)
+    tgt = Target("GraspingTab")
+    intro = (f"<p>A box $0.3$ m wide and $0.2$ m high, centred on the origin, is held by four frictionless "
+             "point fingers.  Each finger can only push along its inward contact normal $\\hat{n}_i$, so it "
+             "applies the planar wrench $\\mathcal{F}_i = (m_{z,i}, \\hat{n}_i)$ with "
+             "$m_z = p_xn_y - p_yn_x$ per newton of normal force (MR Sec. 12.1):</p>"
+             "<ul>"
+             f"<li>finger 1 on the left side at $({_n(-a)}, {_n(y1)})$ m, $\\hat{{n}}_1 = (1, 0)$;</li>"
+             f"<li>finger 2 on the right side at $({_n(a)}, {_n(y2)})$ m, $\\hat{{n}}_2 = (-1, 0)$;</li>"
+             f"<li>finger 3 on the bottom at $({_n(x3)}, {_n(-b)})$ m, $\\hat{{n}}_3 = (0, 1)$;</li>"
+             f"<li>finger 4 on the top at $({_n(x4)}, {_n(b)})$ m, $\\hat{{n}}_4 = (0, -1)$.</li></ul>"
+             "<p>The grasp has <b>form closure</b> if the box cannot move at all: every twist "
+             "$\\mathcal{V} = (\\omega_z, v_x, v_y)$ must penetrate some finger.</p>")
+    steps = [
+        Step("<p>Write the wrench of finger 1.  What is its moment $m_{z,1}$?</p>",
+             tgt, Check("m_z of finger 1", "m", lambda: float(gr.normal_wrench(contacts()[0])[0]), abs_tol=1e-4),
+             "<p>$m_z = p_xn_y - p_yn_x$ with $p = (-0.15, y_1)$ and $\\hat{n} = (1, 0)$.</p>"),
+        Step("<p>And the moment $m_{z,4}$ of finger 4?</p>",
+             tgt, Check("m_z of finger 4", "m", lambda: float(gr.normal_wrench(contacts()[3])[0]), abs_tol=1e-4),
+             "<p>Watch the sign: $\\hat{n}_4$ points down.</p>"),
+        Step(f"<p>Test a motion: the box turns counter-clockwise at 1 rad/s about the point "
+             f"$c = ({_n(c[0])}, {_n(c[1])})$ m, so $\\mathcal{{V}} = (1, c_y, -c_x)$.  Compute "
+             "$\\mathcal{F}_3^{T}\\mathcal{V}$, the speed at which the box leaves finger 3 "
+             "(positive: the contact breaks; negative: the box would penetrate the finger).</p>",
+             tgt, Check("F₃ᵀ V", "m/s", lambda: float(gr.normal_wrench(contacts()[2]) @ V), abs_tol=1e-4),
+             "<p>$\\mathcal{F}^{T}\\mathcal{V} = m_z\\omega_z + n_xv_x + n_yv_y$.  The Grasping tab labels each "
+             "contact B (breaking), R or S (rolling or sliding) for the twist you choose.</p>"),
+        Step("<p>Form closure holds when $F = [\\mathcal{F}_1\\ \\mathcal{F}_2\\ \\mathcal{F}_3\\ \\mathcal{F}_4]$ "
+             "has rank 3 and the linear program <i>minimise $\\sum k_i$ subject to $Fk = 0$, $k_i \\geq 1$</i> has "
+             "a solution.  Here the $x$ and $y$ rows force $k_1 = k_2$ and $k_3 = k_4$.  Solve it: what is the "
+             "<b>largest</b> $k_i$ of the solution?</p>",
+             tgt, Check("largest k_i", "", lambda: float(np.max(gr.form_closure(contacts()).k)), abs_tol=1e-3),
+             "<p>The moment row gives $k_1(m_{z,1} + m_{z,2}) + k_3(m_{z,3} + m_{z,4}) = 0$; the smaller pair of "
+             "$k$'s sits at its bound 1.</p>"),
+        Step("<p>Slide finger 4 to the right along the top side.  At which $x$-position of finger 4 is form "
+             "closure lost?  Try it in the Grasping tab with the preset <i>Square — four frictionless "
+             "fingers</i>.</p>",
+             tgt, Check("x of finger 4 where closure is lost", "m", lost_at, abs_tol=1e-3),
+             "<p>The moment row needs $m_{z,3} + m_{z,4}$ to have the opposite sign of $m_{z,1} + m_{z,2}$.</p>"),
+    ]
+    return Lesson(lid, "SBEG 463", 6, "Contact kinematics and form closure", 30, steps, intro, "MR Sec. 12.1",
+                  dict(a=a, b=b, y1=y1, y2=y2, x3=x3, x4=x4, c=c))
+
+
+def _lesson_force_closure() -> Lesson:
+    lid = "463-w07-force-closure"
+    rng = rng_for(lid)
+    from . import grasping as gr
+    while True:
+        a = float(_pick(rng, [0.04, 0.05, 0.06]))
+        y1 = float(_pick(rng, [-0.02, 0.0, 0.01]))
+        y2 = float(_pick(rng, [-0.03, 0.02, 0.03, 0.04]))
+        mu = float(_pick(rng, [0.3, 0.4, 0.5, 0.6]))
+        m = float(_pick(rng, [0.3, 0.5, 0.8]))
+        N = float(_pick(rng, [2.0, 3.0, 4.0, 5.0]))
+        a_max = 2 * mu * N / m - G0
+        if 0.1 < abs(y2 - y1) / (2 * a) < 0.7 and abs(a * mu + y1) > 0.005 and 1.0 < a_max < 15.0:
+            break
+    c1 = gr.Contact((-a, y1), (1, 0), mu, "1")
+    c2 = gr.Contact((a, y2), (-1, 0), mu, "2")
+    level = [gr.Contact((-a, 0.0), (1, 0), mu, "1"), gr.Contact((a, 0.0), (-1, 0), mu, "2")]
+
+    def grip_lp() -> float:
+        """Smallest squeeze per finger from the LP: minimum total normal force that balances gravity."""
+        k = gr.balance(gr.wrench_matrix(level), np.array([0.0, 0.0, m * G0]))
+        return float(np.sum(k)) / math.sqrt(1 + mu**2) / 2
+    tgt = Target("GraspingTab")
+    intro = (f"<p>Two fingers with Coulomb friction $\\mu = {_n(mu)}$ hold a box {_n(2 * a)} m wide, centred on "
+             f"the origin: finger 1 on the left side at $({_n(-a)}, {_n(y1)})$ m pushing along $(1, 0)$, finger 2 "
+             f"on the right side at $({_n(a)}, {_n(y2)})$ m pushing along $(-1, 0)$.  A finger can push with any "
+             "force inside its <b>friction cone</b>: the normal force $f_n \\geq 0$ and a tangential force "
+             "$|f_t| \\leq \\mu f_n$ (MR Sec. 12.2).  Planar wrenches are $\\mathcal{F} = (m_z, f_x, f_y)$ with "
+             "$m_z = p_xf_y - p_yf_x$; gravity is $9.81$ m/s² along $-y$.</p>")
+    steps = [
+        Step("<p>What is the half-angle of each friction cone, in degrees?</p>",
+             tgt, Check("friction-cone half-angle", "°", lambda: math.degrees(math.atan(mu)), abs_tol=0.05),
+             "<p>The cone edge makes the angle $\\tan^{-1}\\mu$ with the normal.</p>"),
+        Step("<p>The upper edge of finger 1's cone is the unit force $(1, \\mu)/\\sqrt{1 + \\mu^{2}}$.  What is "
+             "its moment $m_z$ about the origin?</p>",
+             tgt, Check("m_z of the upper cone edge of finger 1", "m",
+                        lambda: float(gr.wrench(c1.p, gr.cone_edges(c1)[0])[0]), abs_tol=1e-4),
+             "<p>$m_z = p_xf_y - p_yf_x$ with $p = (x_1, y_1)$ and $f$ the unit edge force.</p>"),
+        Step("<p>Two frictional fingers give force closure when the line joining them lies inside both friction "
+             "cones.  What is the smallest $\\mu$ for which this grasp is in force closure?  Is it in force "
+             f"closure with $\\mu = {_n(mu)}$?</p>",
+             tgt, Check("minimum μ for force closure", "", lambda: gr.min_friction([c1, c2]), abs_tol=1e-3),
+             "<p>The joining line makes the angle $\\tan^{-1}(|y_2 - y_1|/(x_2 - x_1))$ with both normals.  The "
+             "Grasping tab reports the minimum $\\mu$ for any set of contacts.</p>"),
+        Step(f"<p>Now the fingers are level (both at $y = 0$) and the box has mass {_n(m)} kg.  What normal force "
+             "(squeeze) must each finger give at least to hold it still?</p>",
+             tgt, Check("minimum squeeze per finger", "N", grip_lp, abs_tol=1e-3),
+             "<p>Each finger carries half the weight with friction, and friction is at most $\\mu$ times the "
+             "squeeze.</p>"),
+        Step(f"<p>The fingers squeeze with {_n(N)} N each.  What is the largest upward acceleration they can give "
+             "the box without slipping?</p>",
+             tgt, Check("largest upward acceleration", "m/s²", lambda: 2 * mu * N / m - G0, abs_tol=1e-3),
+             "<p>Newton: the two friction forces must supply $m(g + a)$, and each is at most $\\mu N$.</p>"),
+    ]
+    return Lesson(lid, "SBEG 463", 7, "Friction, force closure and grip force", 30, steps, intro,
+                  "MR Secs. 12.2–12.3", dict(a=a, y1=y1, y2=y2, mu=mu, m=m, N=N))
+
+
+def _lesson_wheeled() -> Lesson:
+    lid = "463-w09-wheeled-kinematics"
+    rng = rng_for(lid)
+    from . import mobile as mb
+    mec, omni, diff, car = (mb.default_robot(k) for k in ("mecanum", "omni3", "diff", "car"))
+    while True:
+        Vb = np.array([_pick(rng, [-0.5, 0.5, 1.0]), _pick(rng, [0.0, 0.2, 0.3]), _pick(rng, [-0.2, 0.1, 0.2])])
+        phi = float(_pick(rng, [30, 45, 60, 120])) * DEG
+        qdot = np.array([_pick(rng, [-0.5, 0.5, 1.0]), _pick(rng, [0.2, 0.3, -0.2]), _pick(rng, [0.1, 0.4])])
+        v = float(_pick(rng, [0.3, 0.4, 0.5]))
+        w = float(_pick(rng, [-0.8, -0.5, 0.5, 0.8]))
+        u_mec = mec.wheel_speeds(Vb)
+        u1_omni = float(mb.H_matrix(omni.wheels(), phi)[0] @ qdot)
+        psi = math.atan(car.ell * w / v)
+        if (min(abs(u_mec[0]), abs(u_mec[1]), abs(u1_omni), abs(u_mec[0] + u_mec[1])) > 0.5
+                and abs(v + w * diff.d) > 0.05 and 5 * DEG < abs(psi) < car.psi_max):
+            break
+    tgt = Target("MobileTab")
+    intro = ("<p>A wheeled robot's chassis has configuration $q = (\\phi, x, y)$ and body twist "
+             "$\\mathcal{V}_b = (\\omega_{bz}, v_{bx}, v_{by})$.  For an omnidirectional robot the wheel driving "
+             "speeds are $u = H(\\phi)\\dot{q} = H(0)\\mathcal{V}_b$, one row "
+             "$h_i(\\phi)$ per wheel (MR Sec. 13.2):</p>"
+             "$$h_i(\\phi) = \\frac{1}{r_i\\cos\\gamma_i}\\left(x_i\\sin(\\beta_i+\\gamma_i) - y_i\\cos(\\beta_i+"
+             "\\gamma_i),\\ \\cos(\\beta_i+\\gamma_i+\\phi),\\ \\sin(\\beta_i+\\gamma_i+\\phi)\\right)$$"
+             "<p>Nonholonomic robots follow the canonical model with forward speed $v$ and turning rate $\\omega$ "
+             "(MR Sec. 13.3).  Robots of the Mobile robots tab:</p><ul>"
+             f"<li>four mecanum wheels: $r = {_n(mec.r, 4)}$ m, wheels at $(\\pm {_n(mec.l)}, \\pm {_n(mec.w)})$ m, "
+             "$\\beta_i = 0$, $\\gamma = (-45^{\\circ}, 45^{\\circ}, -45^{\\circ}, 45^{\\circ})$ for wheels 1–4 = "
+             "front-left, front-right, rear-right, rear-left;</li>"
+             f"<li>three omniwheels: $r = {_n(omni.r)}$ m, $\\gamma_i = 0$, wheel 1 at $(0, {_n(omni.d)})$ m "
+             "driving along $\\hat{x}_b$ ($\\beta_1 = 0$);</li>"
+             f"<li>differential drive: $r = {_n(diff.r)}$ m, wheels $2d = {_n(2 * diff.d)}$ m apart;</li>"
+             f"<li>car: wheelbase $\\ell = {_n(car.ell)}$ m.</li></ul>")
+    Vb_txt = f"$\\mathcal{{V}}_b = ({_n(Vb[0])}, {_n(Vb[1])}, {_n(Vb[2])})$"
+    steps = [
+        Step(f"<p>The mecanum robot moves with {Vb_txt} (rad/s, m/s, m/s).  What is the speed $u_1$ of wheel 1 "
+             "(front-left)?  Choose <i>Four mecanum wheels</i> in the tab and read row 1 of $H(0)$.</p>",
+             tgt, Check("mecanum u₁", "rad/s", lambda: float(mec.wheel_speeds(Vb)[0]), abs_tol=1e-3),
+             "<p>Row 1 of $H(0)$ is $(-(l + w), 1, -1)/r$.</p>"),
+        Step("<p>Same twist: the speed $u_2$ of wheel 2 (front-right)?</p>",
+             tgt, Check("mecanum u₂", "rad/s", lambda: float(mec.wheel_speeds(Vb)[1]), abs_tol=1e-3),
+             "<p>Row 2 of $H(0)$ is $(l + w, 1, 1)/r$.</p>"),
+        Step(f"<p>The three-omniwheel robot is at heading $\\phi = {_d(phi)}$ and moves with "
+             f"$\\dot{{q}} = ({_n(qdot[0])}, {_n(qdot[1])}, {_n(qdot[2])})$ (rad/s, m/s, m/s) in {{s}}.  What is "
+             "$u_1 = h_1(\\phi)\\dot{q}$?</p>",
+             tgt, Check("omniwheel u₁", "rad/s", lambda: float(mb.H_matrix(omni.wheels(), phi)[0] @ qdot),
+                        abs_tol=1e-3),
+             "<p>For wheel 1, $h_1(\\phi) = (-d, \\cos\\phi, \\sin\\phi)/r$.</p>"),
+        Step(f"<p>The differential-drive robot must drive at $v = {_n(v)}$ m/s while turning at "
+             f"$\\omega = {_n(w)}$ rad/s.  What is the right wheel's speed $u_R$?</p>",
+             tgt, Check("diff-drive u_R", "rad/s", lambda: float(diff.wheel_speeds([w, v, 0.0])[1]), abs_tol=1e-3),
+             "<p>$u_R = (v + \\omega d)/r$; the right wheel is on the outside of a left turn.</p>"),
+        Step(f"<p>The car makes the same motion ($v = {_n(v)}$ m/s, $\\omega = {_n(w)}$ rad/s).  Which steering "
+             "angle $\\psi$ (in degrees) does it need?</p>",
+             tgt, Check("car steering angle ψ", "°", lambda: math.degrees(mb.car_steering_angle(v, w, car.ell)),
+                        abs_tol=0.05),
+             "<p>The turning radius is $v/\\omega$ and $\\tan\\psi = \\ell/(v/\\omega)$.</p>"),
+    ]
+    return Lesson(lid, "SBEG 463", 9, "Wheeled mobile robot kinematics", 25, steps, intro, "MR Secs. 13.2–13.3",
+                  dict(Vb=Vb, phi=phi, qdot=qdot, v=v, omega=w))
+
+
+def _lesson_odometry() -> Lesson:
+    lid = "463-w11-odometry"
+    rng = rng_for(lid)
+    from . import mobile as mb
+    rob = mb.default_robot("diff")
+    r, d = rob.r, rob.d
+    while True:
+        dth = np.array([_pick(rng, [2.0, 3.0, 4.0]), _pick(rng, [4.0, 5.0, 6.0])])     # (Δθ_L, Δθ_R), rad
+        q0 = np.array([_pick(rng, [0, 30, 45, 90]) * DEG, _pick(rng, [0.5, 1.0, 1.5]),
+                       _pick(rng, [-0.5, 0.2, 0.8])])
+        eps = float(_pick(rng, [-0.02, 0.01, 0.02]))
+        D = float(_pick(rng, [2.0, 5.0, 10.0]))
+        q1 = mb.odometry_update(q0, rob.F(), dth)
+        if abs(q1[1]) > 0.05:
+            break
+
+    def drift_deg() -> float:
+        bad = mb.MobileRobot(kind="diff", r=r, d=d, radius_error=(eps,))
+        return math.degrees(float((bad.F(true=True) @ np.array([D / r, D / r]))[0]))
+    tgt = Target("MobileTab")
+    intro = (f"<p>A differential-drive robot (wheel radius $r = {_n(r)}$ m, wheels $2d = {_n(2 * d)}$ m apart) "
+             "counts its wheel rotations.  Odometry turns the wheel increments of one step, "
+             "$\\Delta\\theta = (\\Delta\\theta_L, \\Delta\\theta_R)$, into the body twist that would produce them in "
+             "unit time, $\\mathcal{V}_b = F\\Delta\\theta$, and integrates it exactly (MR Sec. 13.4):</p>"
+             "$$\\mathcal{V}_b = r\\left(\\frac{\\Delta\\theta_R - \\Delta\\theta_L}{2d},\\ "
+             "\\frac{\\Delta\\theta_L + \\Delta\\theta_R}{2},\\ 0\\right)$$"
+             "$$\\Delta q_b = \\left(\\omega_{bz},\\ \\frac{v_{bx}\\sin\\omega_{bz}}{\\omega_{bz}},\\ "
+             "\\frac{v_{bx}(1 - \\cos\\omega_{bz})}{\\omega_{bz}}\\right)$$"
+             "<p>and $\\Delta q_b$ is rotated into {s} by the heading $\\phi_k$ before it is added to $q_k$.</p>")
+    steps = [
+        Step(f"<p>In one step the encoders count $\\Delta\\theta_L = {_n(dth[0])}$ rad and "
+             f"$\\Delta\\theta_R = {_n(dth[1])}$ rad.  How much did the heading change, $\\Delta\\phi_b = "
+             "\\omega_{bz}$ (in radians)?</p>",
+             tgt, Check("heading change Δφ_b", "rad", lambda: float((rob.F() @ dth)[0]), abs_tol=1e-4),
+             "<p>Row 1 of $F$: $r(\\Delta\\theta_R - \\Delta\\theta_L)/(2d)$.</p>"),
+        Step("<p>What is $v_{bx}$ of $\\mathcal{V}_b$ (the distance the axle centre would travel along a "
+             "straight line, per step)?</p>",
+             tgt, Check("v_bx (per step)", "m", lambda: float((rob.F() @ dth)[1]), abs_tol=1e-4),
+             "<p>The average of the two wheel distances.</p>"),
+        Step("<p>The robot moves on an arc, so it also drifts sideways in its own frame.  What is "
+             "$\\Delta y_b$?</p>",
+             tgt, Check("Δy_b", "m", lambda: float(mb.delta_qb(rob.F() @ dth)[2]), abs_tol=1e-4),
+             "<p>$\\Delta y_b = v_{bx}(1 - \\cos\\omega_{bz})/\\omega_{bz}$, with $\\omega_{bz}$ in radians.</p>"),
+        Step(f"<p>Before the step the robot was at $q_k = ({_d(q0[0])}, {_n(q0[1])}\\ \\mathrm{{m}}, "
+             f"{_n(q0[2])}\\ \\mathrm{{m}})$.  What is $x_{{k+1}}$?</p>",
+             tgt, Check("x_{k+1}", "m", lambda: float(mb.odometry_update(q0, rob.F(), dth)[1]), abs_tol=1e-4),
+             "<p>$\\Delta x = \\cos\\phi_k\\,\\Delta x_b - \\sin\\phi_k\\,\\Delta y_b$.</p>"),
+        Step(f"<p>Odometry errors add up.  The left wheel is really {_n(100 * eps)} % larger than the $r$ the "
+             f"odometry uses.  The robot drives so that both wheels turn by the same angle, and odometry reports "
+             f"{_n(D)} m straight ahead.  What heading change (in degrees, counter-clockwise positive) did the robot "
+             "really make?  The tab's preset <i>Odometry drift: diff-drive, 2 % radius error</i> shows the "
+             "effect.</p>",
+             tgt, Check("true heading change", "°", drift_deg, abs_tol=0.05),
+             "<p>Both wheels turn by $D/r$; the true twist uses the true radii, "
+             "$\\omega = (r_R\\Delta\\theta_R - r_L\\Delta\\theta_L)/(2d)$.</p>"),
+    ]
+    return Lesson(lid, "SBEG 463", 11, "Wheel odometry", 25, steps, intro, "MR Sec. 13.4",
+                  dict(dtheta=dth, q0=q0, eps=eps, D=D, r=r, d=d))
+
+
+# ------------------------------------------------------------------------------------------------
 # registry
 # ------------------------------------------------------------------------------------------------
 
 _BUILDERS = [_lesson_poe, _lesson_jacobian, _lesson_singularities, _lesson_ik, _lesson_mass_matrix, _lesson_rnea,
-             _lesson_pd, _lesson_computed_torque, _lesson_time_scaling]
+             _lesson_pd, _lesson_computed_torque, _lesson_time_scaling, _lesson_force_control, _lesson_form_closure,
+             _lesson_force_closure, _lesson_wheeled, _lesson_odometry]
 _lessons: list[Lesson] | None = None
 
 
