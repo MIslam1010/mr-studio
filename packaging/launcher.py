@@ -142,6 +142,19 @@ def kmap_checks(rep: _Report, root, edition: str = "student") -> None:
         return f"{os.path.getsize(p) / 1e6:.1f} MB"
     _step(rep, "Knowledge Map: index.html present", _index)
 
+    def _helper():
+        """The page itself is drawn by Qt's helper process; without it the map tab stays empty (macOS app bundle)."""
+        if sys.platform != "darwin" or not getattr(sys, "frozen", False):
+            return "not a macOS app bundle: nothing to check"
+        p = os.environ.get("QTWEBENGINEPROCESS_PATH", "")
+        if not (os.path.isfile(p) and os.access(p, os.X_OK)):
+            raise FileNotFoundError(p or "QtWebEngineProcess is not in Frameworks/QtWebEngineCore.framework/Versions/A")
+        for v in ("QTWEBENGINE_RESOURCES_PATH", "QTWEBENGINE_LOCALES_PATH"):
+            if not os.path.isdir(os.environ.get(v, "")):
+                raise FileNotFoundError(f"{v}: {os.environ.get(v) or 'not set'}")
+        return "helper process, resources and locales found"
+    _step(rep, "Knowledge Map: Qt WebEngine helper process", _helper)
+
     def _served():
         from mrstudio.gui.kmap_view import serve_check
         out = []

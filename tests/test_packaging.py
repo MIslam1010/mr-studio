@@ -704,3 +704,28 @@ def test_kmap_bundle_prints_the_leak_check_result(tmp_path, capsys):
     cfg.kmap_bundle({cfg.KMAP_BUNDLE_ENV: str(root), cfg.KMAP_LEAK_CHECK_ENV: str(script)})
     err = capsys.readouterr().err
     assert "leak check: passed (" in err and "control no" in err
+
+
+def test_kmap_self_test_fails_without_the_webengine_helper(tmp_path, monkeypatch):
+    """A macOS build whose helper process is in the wrong folder must not pass (the map tab would stay empty)."""
+    import launcher
+    root = _fake_map(tmp_path / "content" / "student")
+    helper = tmp_path / "QtWebEngineProcess"
+    helper.write_text("x")
+    helper.chmod(0o755)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+
+    def line():
+        rep = launcher._Report(None)
+        launcher.kmap_checks(rep, root)
+        return next(ln for ln in rep.lines if "helper process" in ln)
+    for v in ("QTWEBENGINEPROCESS_PATH", "QTWEBENGINE_RESOURCES_PATH", "QTWEBENGINE_LOCALES_PATH"):
+        monkeypatch.setenv(v, "x")
+        monkeypatch.delenv(v)
+    assert line().startswith("FAIL")
+    monkeypatch.setenv("QTWEBENGINEPROCESS_PATH", str(helper))
+    assert line().startswith("FAIL")            # resources still missing
+    monkeypatch.setenv("QTWEBENGINE_RESOURCES_PATH", str(tmp_path))
+    monkeypatch.setenv("QTWEBENGINE_LOCALES_PATH", str(tmp_path))
+    assert line().startswith("PASS")
