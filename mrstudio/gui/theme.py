@@ -231,7 +231,14 @@ QSplitter::handle {{ background: #c4ccd5; }}
 """
 
 
-STYLESHEET = make_stylesheet(False)  # kept for backward compatibility
+def __getattr__(name):
+    """``theme.STYLESHEET`` (kept for backward compatibility): the normal dark style sheet, built when it is read.
+    Built at import, before the QApplication exists, it had a different fixed-width font from the sheet that
+    ``apply()`` installs (Linux, Windows): ``mono_css()`` can ask Qt for the system's font only with an application."""
+    if name == "STYLESHEET":
+        return make_stylesheet(False)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _base_font_pt = None
 

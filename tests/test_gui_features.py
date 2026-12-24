@@ -63,6 +63,23 @@ def test_projector_mode_roundtrip(qapp):
     panel.close()
 
 
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_stylesheet_constant_follows_the_platform_font(qapp, monkeypatch, platform):
+    """``theme.STYLESHEET`` is the sheet that ``apply()`` installs, also where the fixed-width font comes from Qt."""
+    from types import SimpleNamespace
+    from mrstudio.gui import theme
+    monkeypatch.setattr(theme, "sys", SimpleNamespace(platform=platform))
+    try:
+        theme.set_projector(qapp, False)
+        assert theme.mono_css() in qapp.styleSheet()
+        assert qapp.styleSheet() == theme.STYLESHEET
+    finally:
+        monkeypatch.undo()
+        theme.set_projector(qapp, False)
+    with pytest.raises(AttributeError):
+        theme.NO_SUCH_NAME
+
+
 def test_plot_styling_restores(qapp):
     import pyqtgraph as pg
     from mrstudio.gui import theme
