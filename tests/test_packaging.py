@@ -6,6 +6,7 @@ distribution metadata, an excluded module that the app actually imports, a broke
 from __future__ import annotations
 
 import ast
+import importlib
 import importlib.util
 import os
 import re
@@ -181,6 +182,14 @@ def test_recorder_uses_the_shared_writer_settings():
 
 # ----------------------------------------------------------------------------- scripts / CI / docs
 @pytest.mark.skipif(sys.platform == "win32", reason="macOS build script; Windows' bash is WSL and cannot read D:\\ paths")
+def test_build_macos_uses_the_real_venv_and_stops_on_a_bad_signature():
+    """A linked .venv gave an app that codesign refuses; the script only warned."""
+    sh = (PKG / "build_macos.sh").read_text(encoding="utf-8")
+    assert sh.index("pwd -P)/$(basename") < sh.index("-m PyInstaller --noconfirm")
+    line = next(ln for ln in sh.splitlines() if "codesign --verify" in ln)
+    assert line.rstrip().endswith("exit 1; fi")
+
+
 def test_build_macos_script():
     sh = PKG / "build_macos.sh"
     assert os.access(sh, os.X_OK)
@@ -647,30 +656,45 @@ def test_spec_refuses_a_planted_x_js(monkeypatch, tmp_path):
         _run_spec(monkeypatch, {cfg.KMAP_BUNDLE_ENV: str(root)})
 
 
+def _missing_kmap_imports() -> list[str]:
+    """Modules of the map's self-test that this Python cannot import (conda-forge's PySide6 on the Windows CI machine
+    has no Qt WebEngine; the standard build does not need it)."""
+    missing = []
+    for m in cfg.KMAP_SELF_TEST_IMPORTS:
+        try:
+            importlib.import_module(m)
+        except ImportError:
+            missing.append(m)
+    return missing
+
+
 def test_launcher_kmap_checks(tmp_path):
     import launcher
+    missing = _missing_kmap_imports()       # reported as failures, one line each; everything else must pass
     root = _fake_map(tmp_path / "m")
     rep = launcher._Report(None)
     launcher.kmap_checks(rep, root)
     text = "\n".join(rep.lines)
-    assert rep.failed == 0, text
+    assert rep.failed == len(missing), text
+    assert all(any(ln.startswith(f"FAIL  import {m}") for ln in rep.lines) for m in missing), text
     assert "serves index.html and pyodide/pyodide.js" in text and "no instructor content" in text
     (root / "x_test.js").write_text("// planted\n", encoding="utf-8")
     rep = launcher._Report(None)
     launcher.kmap_checks(rep, root)
-    assert rep.failed == 1 and any("x_test.js" in ln for ln in rep.lines)
+    assert rep.failed == len(missing) + 1 and any("x_test.js" in ln for ln in rep.lines)
     (root / "x_test.js").unlink()
     (root / "pyodide" / "pyodide.js").unlink()
     rep = launcher._Report(None)
     launcher.kmap_checks(rep, root)
-    assert rep.failed == 1 and any("pyodide/pyodide.js" in ln and ln.startswith("FAIL") for ln in rep.lines)
+    assert rep.failed == len(missing) + 1 and any("pyodide/pyodide.js" in ln and ln.startswith("FAIL") for ln in rep.lines)
 
 
-def test_launcher_points_qt_webengine_at_the_bundled_helper(tmp_path, monkeypatch):
-    """Frozen macOS app: the helper process lives in Contents/Frameworks/QtWebEngineCore.framework/Versions/A."""
+@pytest.mark.parametrize("where", ["PySide6/Qt/lib", "."])
+def test_launcher_points_qt_webengine_at_the_bundled_helper(tmp_path, monkeypatch, where):
+    """Frozen macOS app: the helper process lives in PySide6's QtWebEngineCore.framework (older builds: top level)."""
     import launcher
     base = tmp_path / "MR Studio.app" / "Contents"
-    a = base / "Frameworks" / "QtWebEngineCore.framework" / "Versions" / "A"
+    a = base / "Frameworks" / where / "QtWebEngineCore.framework" / "Versions" / "A"
     helper = a / "Helpers" / "QtWebEngineProcess.app" / "Contents" / "MacOS" / "QtWebEngineProcess"
     helper.parent.mkdir(parents=True)
     helper.write_text("x")

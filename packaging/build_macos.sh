@@ -33,6 +33,9 @@ if [ ! -x "$PY" ] && ! command -v "$PY" >/dev/null 2>&1; then
   ./setup.sh
   PY="$ROOT/.venv/bin/python"
 fi
+# .venv may be a link to a shared environment: use its real path. Through the link PyInstaller takes Qt WebEngine for a
+# system-wide Qt and makes a second, incomplete QtWebEngineCore.framework, which codesign refuses.
+if [ -x "$PY" ]; then PY="$(cd "$(dirname "$PY")" && pwd -P)/$(basename "$PY")"; fi
 "$PY" - <<'EOF'
 import sys
 if sys.version_info[:2] != (3, 11):
@@ -68,7 +71,7 @@ if [ -n "${CODESIGN_IDENTITY:-}" ]; then
   echo "==> Signing with $CODESIGN_IDENTITY"
   codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$APP"
 fi
-if codesign --verify --deep --strict "$APP"; then echo "    signature OK"; else echo "    warning: codesign --verify failed (the app may still run after right-click -> Open)"; fi
+if codesign --verify --deep --strict "$APP"; then echo "    signature OK"; else echo "error: codesign --verify failed: another Mac may refuse to open this app" >&2; exit 1; fi
 
 echo "==> Disk image"
 DMG="$DIST/MR-Studio-$VERSION-macOS-$ARCH.dmg"
