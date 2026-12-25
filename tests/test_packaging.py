@@ -754,3 +754,19 @@ def test_kmap_self_test_fails_without_the_webengine_helper(tmp_path, monkeypatch
     monkeypatch.setenv("QTWEBENGINE_RESOURCES_PATH", str(tmp_path))
     monkeypatch.setenv("QTWEBENGINE_LOCALES_PATH", str(tmp_path))
     assert line().startswith("PASS")
+
+
+# ----------------------------------------------------------------------------- software OpenGL library (Windows)
+def test_software_gl_library_is_bundled(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg, "package_dir", lambda pkg: str(tmp_path / pkg))
+    with pytest.raises(SystemExit, match="opengl32sw.dll not found"):      # a build without it must stop
+        cfg.software_gl_binaries(str(tmp_path))
+    conda = tmp_path / "Library" / "bin" / "opengl32sw.dll"
+    conda.parent.mkdir(parents=True)
+    conda.write_bytes(b"")
+    assert cfg.software_gl_binaries(str(tmp_path)) == [(str(conda), ".")]
+    (tmp_path / "PySide6").mkdir()
+    (tmp_path / "PySide6" / "opengl32sw.dll").write_bytes(b"")             # PySide6 from PyPI: the hook takes it
+    assert cfg.software_gl_binaries(str(tmp_path)) == []
+    assert "cfg.software_gl_binaries()" in (PKG / "mrstudio.spec").read_text(encoding="utf-8")
+    assert '"--gl-check"' in (PKG / "launcher.py").read_text(encoding="utf-8")

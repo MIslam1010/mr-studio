@@ -309,6 +309,23 @@ def cmeel_windows_dlls() -> list[str]:
                   if "site-packages" not in os.path.relpath(f, d).replace("\\", "/").lower().split("/"))
 
 
+SOFTWARE_GL_DLL = "opengl32sw.dll"
+
+
+def software_gl_binaries(prefix: str | None = None) -> list[tuple[str, str]]:
+    """Windows: Qt's software OpenGL library (Mesa) for --software-gl and PCs without a graphics driver, as PyInstaller
+    ``binaries``. [] for PySide6 from PyPI: PyInstaller's hook collects the copy in the PySide6 folder. conda-forge has
+    it in Library/bin, where the hook does not look (the installer was without it until December 2026)."""
+    import os
+    import sys
+    if os.path.isfile(os.path.join(package_dir("PySide6"), SOFTWARE_GL_DLL)):
+        return []
+    f = os.path.join(prefix or sys.prefix, "Library", "bin", SOFTWARE_GL_DLL)
+    if not os.path.isfile(f):
+        raise SystemExit(f"{SOFTWARE_GL_DLL} not found (PySide6 folder, {f}): --software-gl would not work")
+    return [(f, ".")]
+
+
 def optional_hidden_imports() -> list[str]:
     """The OPTIONAL_HIDDEN_IMPORTS that are installed in this Python."""
     import importlib.util

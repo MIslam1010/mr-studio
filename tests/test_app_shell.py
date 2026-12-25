@@ -484,3 +484,36 @@ def test_settings_restore_tab_robot_engine(qapp, tmp_path, monkeypatch):
         w.shutdown_pages()
         w.deleteLater()
         qapp.processEvents()
+
+
+# ----------------------------------------------------------------------------- software OpenGL (Windows)
+def test_pyopengl_uses_the_library_of_qt(monkeypatch):
+    """With Qt's Mesa library PyOpenGL must call that library, not opengl32.dll (GLError 1282, black 3-D views)."""
+    import ctypes
+    import types
+
+    from OpenGL import platform as gl_platform
+
+    from mrstudio.gui import app as A
+    fake = types.SimpleNamespace(GL="system", OpenGL="system", GetCurrentContext="system")
+    fake.install = lambda ns: ns.update(GetCurrentContext=getattr(fake, "GetCurrentContext", "new"))
+    monkeypatch.setattr(gl_platform, "PLATFORM", fake)
+    monkeypatch.setattr(gl_platform, "GetCurrentContext", "system")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda p: ("dll", p), raising=False)
+    monkeypatch.setitem(sys.modules, "OpenGL.GL", types.ModuleType("OpenGL.GL"))
+    monkeypatch.setattr(A, "loaded_software_gl", lambda: r"C:\x\opengl32sw.dll")
+    assert A.share_software_gl_with_pyopengl() is None and fake.GL == "system"          # too late: left alone
+    monkeypatch.delitem(sys.modules, "OpenGL.GL")
+    monkeypatch.setattr(A, "loaded_software_gl", lambda: None)
+    assert A.share_software_gl_with_pyopengl() is None and fake.GL == "system"          # normal graphics driver
+    monkeypatch.setattr(A, "loaded_software_gl", lambda: r"C:\x\opengl32sw.dll")
+    assert A.share_software_gl_with_pyopengl() == r"C:\x\opengl32sw.dll"
+    assert fake.GL == ("dll", r"C:\x\opengl32sw.dll") and not hasattr(fake, "OpenGL")
+    assert gl_platform.GetCurrentContext == "new"       # not the one of opengl32.dll, which knows no context
+
+
+def test_app_module_does_not_import_opengl():
+    """share_software_gl_with_pyopengl() only works if nothing imports OpenGL.GL before main() calls it."""
+    import subprocess
+    code = "import sys, mrstudio.gui.app, mrstudio.gui.kmap_view; sys.exit('OpenGL.GL' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1]).returncode == 0
