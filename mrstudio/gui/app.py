@@ -269,6 +269,47 @@ def opengl_available() -> bool:
         return False
 
 
+def loaded_software_gl() -> str | None:
+    """Windows: full path of Qt's software OpenGL library (Mesa) if this process uses it, else None. Qt loads it with
+    ``--software-gl``, and by itself on a computer without a usable graphics driver."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetModuleHandleW.argtypes, k32.GetModuleHandleW.restype = [wintypes.LPCWSTR], wintypes.HMODULE
+    k32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    k32.GetModuleFileNameW.restype = wintypes.DWORD
+    handle = k32.GetModuleHandleW(os.environ.get("QT_OPENGL_DLL") or "opengl32sw.dll")
+    if not handle:
+        return None
+    buf = ctypes.create_unicode_buffer(32768)
+    return buf.value if k32.GetModuleFileNameW(handle, buf, len(buf)) else None
+
+
+def share_software_gl_with_pyopengl() -> str | None:
+    """Make PyOpenGL (which draws the 3-D views) call the same OpenGL library as Qt (which owns the context).
+
+    PyOpenGL always takes the system's opengl32.dll. When Qt uses its Mesa library instead, there is no current context
+    in opengl32.dll: every call fails with GLError 1282 and the 3-D views stay black. Must run after Qt has made its
+    first context (``opengl_available``) and before ``OpenGL.GL`` is imported. Returns the library, None = no change."""
+    path = loaded_software_gl()
+    if path is None:
+        return None
+    import ctypes
+    if "OpenGL.GL" in sys.modules:           # its functions already point into opengl32.dll
+        log_text("software OpenGL: PyOpenGL was imported too early, the 3-D views may stay black")
+        return None
+    from OpenGL import platform
+    p = platform.PLATFORM
+    for name in ("GetCurrentContext", "CurrentContextIsValid", "getExtensionProcedure", "OpenGL", "WGL"):
+        p.__dict__.pop(name, None)           # values cached from opengl32.dll; looked up again in the new library
+    p.GL = ctypes.WinDLL(path)
+    p.install(vars(platform))                # the module holds copies of them (GetCurrentContext, ...)
+    log_text(f"software OpenGL: {path}")
+    return path
+
+
 class ErrorTab(QtWidgets.QWidget):
     """Shown instead of a tab whose module raised while loading: friendly heading + copyable traceback."""
     uses_serial_robot = False
@@ -1405,6 +1446,7 @@ def main(argv=None):
         print(msg, file=sys.stderr)
         if not shot_mode:
             QtWidgets.QMessageBox.warning(None, "MR Studio — OpenGL not available", msg)
+    share_software_gl_with_pyopengl()        # before the tabs import pyqtgraph.opengl
 
     robot = args.robot
     if robot is None:

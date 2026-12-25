@@ -135,7 +135,7 @@ MRSTUDIO_KMAP_LEAK_CHECK="<path of the map pipeline's tests/leak_check.py>" \
 |---|---|
 | `mrstudio.spec` | PyInstaller recipe: one-folder build and a macOS `.app` bundle with its icon and Info.plist |
 | `bundle_config.py` | What to bundle: hidden imports, data files, package metadata and excluded modules. `tests/test_packaging.py` checks it against the venv |
-| `launcher.py` | Entry point of the frozen app. Adds `--self-test` and `--validate`, and starts `mrstudio.gui.app.main` otherwise |
+| `launcher.py` | Entry point of the frozen app. Adds `--self-test` and `--validate`, and starts `mrstudio.gui.app.main` otherwise. `--gl-check` draws a robot with software OpenGL (part of the Windows self-test) |
 | `hooks/hook-pinocchio.py`, `hooks/hook-roboticstoolbox.py` | PyInstaller hooks for Pinocchio (cmeel wheel on macOS, conda-forge on Windows) and the Robotics Toolbox |
 | `rthook_mrstudio.py` | Runtime hook: Agg matplotlib backend, PySide6 for pyqtgraph, DLL paths for Pinocchio on Windows |
 | `mrstudio.iss` | Inno Setup script for the Windows `setup.exe` (installs per user, with Start-menu and desktop shortcuts and an uninstaller) |

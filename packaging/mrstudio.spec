@@ -59,6 +59,7 @@ if IS_WIN:
     # on PATH so that PyInstaller's binary analysis finds the dependencies of pinocchio's .pyd files.
     dlls = cfg.cmeel_windows_dlls()
     binaries += [(f, ".") for f in dlls]
+    binaries += cfg.software_gl_binaries()      # opengl32sw.dll for --software-gl
     dll_dirs = sorted({os.path.dirname(f) for f in dlls})
     conda_bin = os.path.join(sys.prefix, "Library", "bin")
     if os.path.isdir(conda_bin):

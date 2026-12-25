@@ -180,7 +180,8 @@ thresholds and rules: the values in the app mirror it and live in one place, `DE
 ## Troubleshooting
 
 * **Black or empty 3-D view, or the app crashes on start (virtual machines, remote desktop, old GPU drivers).** Start with
-  `--software-gl`, or set `MRSTUDIO_SOFTWARE_GL=1` (Mesa software OpenGL; slower but works everywhere).
+  `--software-gl`, or set `MRSTUDIO_SOFTWARE_GL=1` (Mesa software OpenGL, included in the Windows installer; slower). On Windows
+  the app switches to it by itself when there is no usable graphics driver.
 * **Where are the logs?** macOS: `~/Library/Logs/MR Studio/mrstudio.log`. Windows: `%LOCALAPPDATA%\MR Studio\mrstudio.log`.
   A crash of the installed app leaves a Python traceback there. Please attach it to bug reports.
 * **macOS says the app is damaged or from an unidentified developer:** see *Installing MR Studio* above.

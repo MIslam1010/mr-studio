@@ -10,6 +10,7 @@ component remains under its own licence; the full licence texts ship inside the 
 | Component | Version | Licence (from package metadata) | Project |
 |---|---|---|---|
 | Qt for Python (PySide6, shiboken6) and the Qt libraries | 6.12.0 | LGPL-3.0-only (also offered as GPL-2.0-only / GPL-3.0-only) | https://www.qt.io , https://doc.qt.io/qtforpython-6/ |
+| Mesa 3D software OpenGL (`opengl32sw.dll`, Windows only, as shipped by Qt; includes LLVM) | see Qt | MIT (Mesa); Apache-2.0 with LLVM exceptions (LLVM) | https://www.mesa3d.org , https://llvm.org |
 | Pinocchio (`pin`) | 4.1.0 | BSD-3-Clause | https://github.com/stack-of-tasks/pinocchio |
 | Coal (collision library used by Pinocchio) | 3.0.3 | BSD-3-Clause | https://github.com/coal-library/coal |
 | EigenPy | 3.13.0 | BSD-2-Clause | https://github.com/stack-of-tasks/eigenpy |

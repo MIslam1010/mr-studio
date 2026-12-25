@@ -343,6 +343,8 @@ def self_test(report: str | None = None, tabs: bool = True) -> int:
                 ok.append(cls)
             return f"{len(ok)} tabs import" + (f"; not present: {skipped}" if skipped else "")
         _step(rep, "every tab module imports", _tabs)
+    if FROZEN and sys.platform == "win32":
+        _step(rep, "3-D view with software OpenGL (--software-gl)", _gl_check_in_own_process)
     try:
         from mrstudio.kmap_links import app_edition, bundled_kmap_dir
         kmap_root = bundled_kmap_dir()        # frozen builds made with MRSTUDIO_BUNDLE_KMAP only
@@ -352,6 +354,71 @@ def self_test(report: str | None = None, tabs: bool = True) -> int:
     if kmap_root is not None:
         kmap_checks(rep, kmap_root, app_edition())
     return rep.close()
+
+
+def gl_check(report: str | None = None) -> int:
+    """Draw a robot with software OpenGL on the real display platform and look at the picture (``--gl-check``)."""
+    rep = _Report(report)
+
+    def _draw():
+        from PySide6 import QtCore, QtWidgets
+
+        from mrstudio.gui import app as A
+        A.use_software_gl()
+        QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts)
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
+        if not A.opengl_available():
+            raise RuntimeError("no OpenGL context")
+        lib = A.share_software_gl_with_pyopengl()
+        if sys.platform == "win32" and not lib:
+            raise RuntimeError("Qt did not load its software OpenGL library (opengl32sw.dll)")
+        import warnings
+        errors = []
+
+        def warned(message, category, *_):       # pyqtgraph reports an item it could not draw as a warning
+            if "Traceback" in str(message):
+                errors.append(str(message).strip().splitlines()[-1])
+        warnings.showwarning = warned
+        warnings.simplefilter("always")
+        sys.excepthook = lambda et, ev, tb: errors.append(f"{et.__name__}: {ev}")   # errors inside paintGL
+        import numpy as np
+
+        from mrstudio.gui.viewer import RobotGraphic, SceneView
+        from mrstudio.robots import get_robot
+        view = SceneView()
+        view.setAttribute(QtCore.Qt.WA_DontShowOnScreen)
+        view.resize(480, 360)
+        robot = get_robot("UR5 (6R industrial)")
+        RobotGraphic(view, robot).update(np.zeros(robot.n))
+        view.show()
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.02)
+        img = view.grabFramebuffer()
+        if errors:
+            raise RuntimeError(errors[0])
+        colours = {img.pixel(x, y) for x in range(0, img.width(), 3) for y in range(0, img.height(), 3)}
+        if len(colours) < 20:
+            raise RuntimeError(f"the 3-D view is empty ({len(colours)} colours)")
+        return f"{img.width()}x{img.height()}, {len(colours)} colours" + (f", {os.path.basename(lib)}" if lib else "")
+    _step(rep, "3-D view with software OpenGL", _draw)
+    return rep.close()
+
+
+def _gl_check_in_own_process() -> str:
+    """The self-test itself runs without a display platform, so ``--gl-check`` gets a process of its own."""
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "gl.txt")
+        cmd = [sys.executable] + ([] if FROZEN else [os.path.abspath(__file__)]) + ["--gl-check", "--report", out]
+        env = {k: v for k, v in os.environ.items() if k not in ("QT_QPA_PLATFORM", "QT_OPENGL")}
+        code = subprocess.run(cmd, env=env, timeout=180).returncode
+        text = open(out, encoding="utf-8").read().strip() if os.path.isfile(out) else ""
+    if code != 0:
+        raise RuntimeError(f"exit code {code}: {text or 'the process crashed'}")
+    return text.splitlines()[0].partition("  --  ")[2]
 
 
 def validate(report: str | None = None) -> int:
@@ -431,6 +498,8 @@ def run(argv: list[str] | None = None) -> int:
     report = report if isinstance(report, str) else None
     if _pop_option(argv, "--self-test"):
         _cli_exit(self_test, report)
+    if _pop_option(argv, "--gl-check"):
+        _cli_exit(gl_check, report)
     if _pop_option(argv, "--validate"):
         _cli_exit(validate, report)
     from mrstudio.gui.app import main
