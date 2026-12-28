@@ -87,3 +87,19 @@ def test_impedance_stability_limits():
     ok, _ = tc.impedance_stability(0.01, 0.0, 5000.0)         # sqrt(K/M)·dt = 0.71
     assert not ok
     assert not tc.impedance_stability(0.0, 1.0, 1.0)[0]
+
+
+def test_force_error_equation_uses_the_authors_correction():
+    """(11.52)-(11.53) as corrected in the book's errata: the factor is I + K_fp (the printed book has K_fp)."""
+    from mrstudio.gui.tabs.advanced_control_tab import THEORY
+    assert r"(I+K_{fp})\mathcal{F}_e+K_{fi}\int\mathcal{F}_e(t)dt=0\quad(11.52)" in THEORY
+    assert r"\qquad K_{fp}\mathcal{F}_e" not in THEORY
+    # quasi-static balance F_tip = F_d + kfp Fe + kfi q with dq/dt = Fe = F_d - F_tip: time constant (1 + kfp)/kfi
+    kfp, kfi, fd, dt, q = 2.0, 5.0, 10.0, 1e-4, 1.0
+    fe0 = -kfi * q / (1 + kfp)
+    tau = (1 + kfp) / kfi
+    for _ in range(round(tau / dt)):
+        ftip = (fd + kfp * fd + kfi * q) / (1 + kfp)          # solve the balance for F_tip
+        q += dt * (fd - ftip)
+    fe = fd - (fd + kfp * fd + kfi * q) / (1 + kfp)
+    assert abs(fe / fe0 - 0.36788) < 1e-3
