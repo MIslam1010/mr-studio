@@ -36,6 +36,8 @@ $$\left[\omega_b;\,\dot{p}\right]=\left[R^{T}R_d\,\omega_d;\,\dot{p}_d\right]+K_
 $$X_e=\left[\omega_e;\,p_d-p\right]$$
 <p>with $[\omega_e]=\log(R^{T}R_d)$: the origin of {b} then moves in straight lines.  For a set-point and
 $K_i=0$ the error decays exactly as $X_e(t)=X_e(0)e^{-k_pt}$ (Validation tab).</p>
+<p>The sliders set one number for all six directions.  In general $K_p$ and $K_i$ are diagonal with positive entries, and
+the three angular and the three linear ones may differ, because the two halves of $X_e$ have different units.</p>
 <h3>Task-space dynamics (8.6)</h3>
 $$\mathcal{F}=\Lambda(\theta)\dot{\mathcal{V}}+\eta(\theta,\mathcal{V})\quad(8.89)$$
 $$\Lambda=J^{-T}MJ^{-1}\quad(8.90),\qquad \eta=J^{-T}h-\Lambda\dot{J}J^{-1}\mathcal{V}\quad(8.91)$$
@@ -56,7 +58,9 @@ $$M\ddot{\theta}+c(\theta,\dot{\theta})+g(\theta)+b(\dot{\theta})+J^{T}\mathcal{
 <p>Slow motion: $g(\theta)+J^{T}\mathcal{F}_{tip}=\tau$ (11.49).  Without a force sensor: $\tau=\tilde{g}(\theta)+J^{T}\mathcal{F}_d$ (11.50).
 With a wrist force–torque sensor, PI force control with feedforward and gravity compensation:</p>
 $$\tau=\tilde{g}+J^{T}\left(\mathcal{F}_d+K_{fp}\mathcal{F}_e+K_{fi}\int\mathcal{F}_e\,dt\right)\quad(11.51)$$
-$$\mathcal{F}_e=\mathcal{F}_d-\mathcal{F}_{tip},\qquad K_{fp}\mathcal{F}_e+K_{fi}\int\mathcal{F}_e(t)dt=0\quad(11.52)$$
+$$\mathcal{F}_e=\mathcal{F}_d-\mathcal{F}_{tip},\qquad (I+K_{fp})\mathcal{F}_e+K_{fi}\int\mathcal{F}_e(t)dt=0\quad(11.52)$$
+<p>Differentiated: $(I+K_{fp})\dot{\mathcal{F}}_e+K_{fi}\mathcal{F}_e=0$ (11.53), so for scalar gains the force error decays
+with time constant $(1+k_{fp})/k_{fi}$.  Both equations are shown as corrected by the authors (see the end of this page).</p>
 <p>Nothing to push against → the robot accelerates; velocity damping limits this:</p>
 $$\tau=\tilde{g}+J^{T}\left(\mathcal{F}_d+K_{fp}\mathcal{F}_e+K_{fi}\int\mathcal{F}_e\,dt-K_{damp}\mathcal{V}\right)\quad(11.54)$$
 <p>Here the end-effector starts a few mm above a stiff spring–damper surface, approaches at speed
@@ -88,6 +92,15 @@ spring uses $\log(R^{T}R_0)$.</p>
 <p>All plants are Pinocchio (ABA + RK4, controller at 1 kHz with zero-order hold); the environment acts through
 $\mathcal{F}_{tip}$ of (11.48).  Singularities: damped least squares
 $J^{\dagger}=J^{T}(JJ^{T}+\lambda^{2}I)^{-1}$ with $\lambda$ growing only when $\sigma_{min}<\epsilon$.</p>
+<h3>Corrections to the book</h3>
+<p>If your copy of <i>Modern Robotics</i> differs from this page, the authors have corrected it (online errata, June 2024):</p>
+<ul>
+<li>(11.52), (11.53): the factor is $I+K_{fp}$, not $K_{fp}$.  To check, put (11.51) with $\tilde{g}=g$ into (11.49):
+$\mathcal{F}_{tip}=\mathcal{F}_d+K_{fp}\mathcal{F}_e+K_{fi}\int\mathcal{F}_e\,dt$, and $\mathcal{F}_d-\mathcal{F}_{tip}=\mathcal{F}_e$.</li>
+<li>Sec. 11.3.3: $K_p$ and $K_i$ need positive diagonal entries, not necessarily one common value
+($k_pI$, $k_iI$).</li>
+</ul>
+<p>Errata page: hades.mech.northwestern.edu/index.php/Modern_Robotics_Errata</p>
 """
 THEORY += further_reading([
     ('mls', 'Ch. 4 §5.4, p. 195; §6, pp. 200–206', 'workspace control; constrained manipulators, hybrid force/position'),
