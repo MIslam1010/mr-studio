@@ -137,6 +137,8 @@ generated automatically, and a robot you build is then validated by the ⑯ Vali
   with it) MR Studio shows the map itself in an extra last tab, *⑰ Knowledge Map*, and the footer links open there.
   See [docs/KMAP-LINKING.md](docs/KMAP-LINKING.md).
 * **Lessons (tab ⑮).** Guided, step-by-step lessons with an answer check at each step, next to the randomised Problems.
+* **Course weeks (tab ⑮, Lessons page, box at the top).** The 14 weeks of SBEG 461 on Chapters 8–10: each week lists
+  its Modern Robotics sections with buttons that open the matching tabs and, where a generator exists, practice problems.
 * **Assignments (tab ⑮).** An instructor makes per-student problem sets from an assignment code; students solve
   them in the app and save a submission file, which the instructor grades in bulk. See
   [docs/ASSIGNMENTS.md](docs/ASSIGNMENTS.md), including what this does and does not protect.
