@@ -143,7 +143,7 @@ SECTIONS: dict[str, Section] = {s.number: s for s in (
 )}
 
 WEEKS: tuple[Week, ...] = (
-    Week(1, "SBEG 361 revision, Lagrangian", ("3.5", "4.3", "5.5", "8.1.1"),
+    Week(1, "361 revision, Lagrangian", ("3.5", "4.3", "5.5", "8.1.1"),
          "3.5, 4.3, 5.5; 8.1.1 (269–275)"),
     Week(2, "Mass matrix, Coriolis terms", ("8.1.2", "8.1.3", "8.1.4"), "8.1.2–8.1.4 (275–280)"),
     Week(3, "Rigid body, Newton–Euler", ("8.2", "8.3"), "8.2, 8.3 (281–293)"),
@@ -151,13 +151,13 @@ WEEKS: tuple[Week, ...] = (
     Week(5, "Task space, constraints", ("8.6", "8.7"), "8.6, 8.7 (298–305)"),
     Week(6, "URDF, motors, friction", ("8.8", "8.9"), "8.8, 8.9 (305–316)"),
     Week(7, "Point-to-point, via points", ("9.1", "9.2", "9.3"), "9.1–9.3 (327–338)"),
-    Week(8, "Midterm, revision of Chapter 8",
+    Week(8, "Midterm, Ch. 8 revision",
          ("8.1", "8.2", "8.3", "8.4", "8.5", "8.6", "8.7", "8.8", "8.9"), "8.1–8.9 (269–316)",
          "No new sections: revise Chapter 8."),
     Week(9, "Time-optimal time scaling", ("9.4",), "9.4 (338–347)"),
     Week(10, "C-space and graph search", ("10.1", "10.2"), "10.1, 10.2 (355–370)"),
     Week(11, "Grid and sampling planners", ("10.3", "10.4", "10.5"), "10.3–10.5 (370–388)"),
-    Week(12, "Potential fields to smoothing", ("10.6", "10.7", "10.8"), "10.6–10.8 (388–396)"),
+    Week(12, "Potential fields, smoothing", ("10.6", "10.7", "10.8"), "10.6–10.8 (388–396)"),
     Week(13, "Lab exam, project demos", (), "", "No new sections this week."),
     Week(14, "Revision of Chapters 8–10", ("8.10", "9.5", "10.9"), "8.10, 9.5, 10.9",
          "No new sections: revise the three chapters from their summaries."),
