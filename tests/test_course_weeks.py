@@ -203,7 +203,10 @@ def test_every_practice_button_opens_its_problem(win, qapp):
 def test_buttons_fit_the_control_column(win, qapp):
     """No horizontal scroll bar in the left column and no cut week title, in any week."""
     from PySide6 import QtWidgets
+    from mrstudio.gui import theme
+    theme.apply(qapp, False)            # the app's own font size, whatever ran before
     tab, wp = _open_weeks(win, qapp)
+    _wait(qapp)
     area = tab.side.widget(1)
     assert isinstance(area, QtWidgets.QScrollArea)
     for w in CW.WEEKS:
