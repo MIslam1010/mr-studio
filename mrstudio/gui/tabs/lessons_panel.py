@@ -5,6 +5,9 @@ interface (``show_html``, ``set_status``; see ``practice_host.py``).  "Go to tab
 ``request_tab(tab_class_name, robot_name)`` (robot name "" = keep the current robot); the Practice tab connects
 it to the main window.  Progress is stored in ``QSettings`` under ``lessons/<id>/step`` (number of steps done)
 and ``lessons/current`` (last lesson opened).
+
+The box at the top switches between the guided lessons and the "Course weeks" view (``course_weeks_panel.py``);
+the choice is stored under ``lessons/view``.
 """
 from __future__ import annotations
 
@@ -13,20 +16,14 @@ import html
 from PySide6 import QtCore, QtWidgets
 
 from ... import lessons as LS
-from ..widgets import button, group, hbox, value_label
+from ..widgets import button, combo, compact, group, hbox, value_label
+from .course_weeks_panel import CourseWeeksPanel, tab_long_name as _long_name
 
 HINT_PLACEHOLDER = ("<h2>Hints</h2><p style='color:gray'>Work the step out first (by hand, or with the tab the "
                     "<b>Go to tab</b> button opens), then type your number and press <b>Check</b>.  "
                     "A hint appears here after your first try.</p>")
 SHOW_AFTER = 3          # wrong tries before the expected value is shown
-
-
-def _long_name(cls_name: str) -> str:
-    try:
-        from ..app import TAB_LONG_NAMES
-        return TAB_LONG_NAMES.get(cls_name, cls_name)
-    except Exception:       # pragma: no cover - app module unavailable
-        return cls_name
+VIEWS = ("Guided lessons", "Course weeks (SBEG 461, Ch. 8–10)")
 
 
 class LessonsPanel(QtWidgets.QWidget):
@@ -68,13 +65,24 @@ class LessonsPanel(QtWidgets.QWidget):
         self.next_btn = button("Next ▸", self.next)
         self.reset_btn = button("Restart lesson", self.restart, tooltip="Forget the progress of this lesson")
 
-        lay = QtWidgets.QVBoxLayout(self)
+        self.view_box = compact(combo(VIEWS), 14)
+        self.view_box.setToolTip("Guided lessons, or the weeks of the 14-week course SBEG 461 (Chapters 8–10) with "
+                                 "their tabs and practice problems")
+        self.weeks_panel = CourseWeeksPanel(host, self.settings())
+        self.lessons_page = QtWidgets.QWidget()
+
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.view_box)
+        outer.addWidget(self.lessons_page)
+        outer.addWidget(self.weeks_panel)
+        outer.addStretch(1)
+        lay = QtWidgets.QVBoxLayout(self.lessons_page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(group("Lesson", self.lesson_box, self.progress_lbl, self.step_list))
         lay.addWidget(group("This step", self.goto_btn, self.answer_lbl, hbox(self.answer, self.check_btn),
                             self.feedback, hbox(self.back_btn, self.next_btn)))
         lay.addWidget(self.reset_btn)
-        lay.addStretch(1)
 
         self.lesson_box.currentIndexChanged.connect(self._lesson_selected)
         self.step_list.currentRowChanged.connect(self._row_selected)
@@ -86,6 +94,26 @@ class LessonsPanel(QtWidgets.QWidget):
         self.lesson_box.setCurrentIndex(max(idx, 0))
         self.lesson_box.blockSignals(False)
         self._lesson_selected(self.lesson_box.currentIndex())
+
+        weeks = self.settings().value("lessons/view", "") == "weeks"
+        self.view_box.setCurrentIndex(int(weeks))
+        self._apply_view()
+        if weeks:
+            self.refresh()
+        self.view_box.currentIndexChanged.connect(self._view_selected)
+
+    # ------------------------------------------------------------------ guided lessons | course weeks
+    def shows_weeks(self) -> bool:
+        return self.view_box.currentIndex() == 1
+
+    def _apply_view(self):
+        self.lessons_page.setVisible(not self.shows_weeks())
+        self.weeks_panel.setVisible(self.shows_weeks())
+
+    def _view_selected(self, _i: int):
+        self.settings().setValue("lessons/view", "weeks" if self.shows_weeks() else "lessons")
+        self._apply_view()
+        self.refresh()
 
     # ------------------------------------------------------------------ progress
     def settings(self) -> QtCore.QSettings:
@@ -230,7 +258,10 @@ class LessonsPanel(QtWidgets.QWidget):
 
     # used by the Practice tab when it re-shows the panel
     def refresh(self):
-        self.show_step(self.k)
+        if self.shows_weeks():
+            self.weeks_panel.refresh()
+        else:
+            self.show_step(self.k)
 
 
 def lesson_summary_html() -> str:

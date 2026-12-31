@@ -190,7 +190,8 @@ class PracticeTab(BaseTab):
         for name in SUBTABS[1:]:
             self.side.addTab(QtWidgets.QWidget(), name)
         self.side.setTabToolTip(0, "Randomised problems with worked solutions")
-        self.side.setTabToolTip(1, "Guided step-by-step lessons (SBEG 361 / 461) with answer checks")
+        self.side.setTabToolTip(1, "Guided step-by-step lessons (SBEG 361 / 461 / 463) with answer checks, "
+                                   "and the course weeks of SBEG 461 (Ch. 8–10)")
         self.side.setTabToolTip(2, "Your assignment from the instructor's code: per-student problems, "
                                    "answers saved as a submission file")
         self.side.currentChanged.connect(self._side_changed)
@@ -286,6 +287,8 @@ class PracticeTab(BaseTab):
             from .lessons_panel import LessonsPanel
             self.lessons_panel = LessonsPanel(self)
             self.lessons_panel.request_tab.connect(self._request_tab)
+            self.lessons_panel.weeks_panel.request_target.connect(self._request_tab)
+            self.lessons_panel.weeks_panel.request_practice.connect(self.open_practice)
             self._install_panel(1, self.lessons_panel)
         elif k == 2 and self.assignment_panel is None:
             from .assignment_panel import AssignmentPanel
@@ -331,11 +334,22 @@ class PracticeTab(BaseTab):
                                "student ID, then press <b>Load assignment</b>.  Your answers are saved as a "
                                "submission file that you upload to the LMS.</p>", "")
 
-    def _request_tab(self, cls_name: str, robot: str):
-        """``LessonsPanel.request_tab``: switch the main window to that tab (and robot)."""
+    def _request_tab(self, cls_name: str, robot: str, preset: str = ""):
+        """``LessonsPanel.request_tab`` and the course weeks: switch the main window to that tab (robot, preset)."""
         win = self.window()
         if hasattr(win, "open_target"):
-            win.open_target(cls_name, robot or None)
+            win.open_target(cls_name, robot or None, preset or None)
+
+    def open_practice(self, topic: str, difficulty: int):
+        """Open the Problems page on ``topic`` at ``difficulty``; the seed stays as it is."""
+        for box, i in ((self.topic, P.TOPIC_KEYS.index(topic) + 1), (self.diff, difficulty - 1)):
+            box.blockSignals(True)
+            box.setCurrentIndex(i)
+            box.blockSignals(False)
+        if self.side.currentIndex() != 0:
+            self.side.setCurrentIndex(0)    # _side_changed -> generate
+        else:
+            self.generate()
 
     def toggle_reveal(self, on):
         if on and not self._reveal_allowed:
